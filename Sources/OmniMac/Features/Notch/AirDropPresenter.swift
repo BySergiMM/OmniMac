@@ -60,7 +60,7 @@ final class AirDropPresenter: NSObject, NSSharingServiceDelegate {
         service.delegate = self
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self else { return }
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.bringForward()
             self.sourceWindow?.makeKeyAndOrderFront(nil)
             guard service.canPerform(withItems: files) else {
                 Toast.show(L("AirDrop no puede enviar esos archivos", "AirDrop can't send those files"), symbol: "airplane.slash")
@@ -71,7 +71,7 @@ final class AirDropPresenter: NSObject, NSSharingServiceDelegate {
             // El Finder (origen del arrastre) vuelve a activarse al soltar: nos ponemos
             // delante otra vez para que el selector de AirDrop reciba el teclado.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                NSApp.activate(ignoringOtherApps: true)
+                NSApp.bringForward()
             }
         }
     }

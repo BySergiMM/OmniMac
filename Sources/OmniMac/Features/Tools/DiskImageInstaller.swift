@@ -175,7 +175,7 @@ final class DiskImageInstaller {
         alert.addButton(withTitle: L("Revisar", "Check it"))
         alert.addButton(withTitle: L("Ahora no", "Not now"))
         alert.alertStyle = .informational
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringForward()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         inspect(image)
     }
@@ -222,7 +222,7 @@ final class DiskImageInstaller {
             // defecto es el de no instalar, y a ese le quedaría sin Intro.
             alert.buttons[1].keyEquivalent = "\u{1b}"
         }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringForward()
         let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
         guard index == buttons.installIndex else {
             // Cancelar, o una firma rota que no se instala: el .dmg se queda donde está.

@@ -504,7 +504,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     /// Pide un nombre y guarda dónde están las ventanas ahora mismo.
     @objc private func saveLayoutPrompt() {
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringForward()
         let alert = NSAlert()
         alert.messageText = L("Guardar la disposición actual", "Save the current layout")
         alert.informativeText = L("Ponle un nombre. Después podrás volver a colocar todas las ventanas así desde este menú, desde Ajustes o con ⌃⌥ + número.", "Give it a name. Afterwards you can put every window back like this from this menu, from Settings or with ⌃⌥ + number.")

@@ -408,7 +408,7 @@ final class KeepAwakeFeature: BaseFeature {
         alert.addButton(withTitle: L("Cancelar", "Cancel"))
         // Esc cancela también con la interfaz en español (AppKit solo lo asigna al «Cancel» inglés).
         alert.buttons[1].keyEquivalent = "\u{1b}"
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringForward()
         return alert.runModal() == .alertFirstButtonReturn
     }
 

@@ -52,8 +52,8 @@ final class WhatsNewWindowController: NSWindowController, NSWindowDelegate {
             self?.close()
         })
         window?.center()
-        NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
+        window?.showInFront()
         return true
     }
 

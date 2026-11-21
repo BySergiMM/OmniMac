@@ -28,7 +28,7 @@ enum FilePicker {
         panel.level = .modalPanel
         if let types { panel.allowedContentTypes = types }
         if let directory { panel.directoryURL = directory }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringForward()
         panel.begin { response in
             guard response == .OK, !panel.urls.isEmpty else { return }
             completion(panel.urls)

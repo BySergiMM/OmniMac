@@ -36,12 +36,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     func show() {
         PermissionsMonitor.shared.startWatching()
-        NSApp.activate(ignoringOtherApps: true)
         if let window, !window.isVisible {
             installFreshContent()
             window.center()
         }
-        window?.makeKeyAndOrderFront(nil)
+        window?.showInFront()
     }
 
     func windowWillClose(_ notification: Notification) {
