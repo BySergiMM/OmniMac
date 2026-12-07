@@ -8,8 +8,8 @@ import SwiftUI
 final class NotchTimer: ObservableObject {
     static let shared = NotchTimer()
 
-    enum Mode { case simple, pomodoro }
-    enum Phase { case work, rest }
+    enum Mode: String { case simple, pomodoro }
+    enum Phase: String { case work, rest }
 
     // Tiempos configurables
     @Published var workMinutes: Int {
@@ -82,6 +82,52 @@ final class NotchTimer: ObservableObject {
         longRestMinutes = stored("timer.longRest", 15)
         longRestEvery = stored("timer.longEvery", 4)
         presets = (defaults.array(forKey: "timer.presets") as? [Int]) ?? [5, 10, 25, 45, 60]
+        restore()
+    }
+
+    // MARK: - Sobrevivir a un reinicio
+
+    /// Dónde se guarda la cuenta en marcha. Antes vivía solo en memoria: al reiniciar
+    /// OmniMac (desde su menú, o al instalar una actualización) un temporizador de 45
+    /// minutos desaparecía sin avisar y no sonaba nunca.
+    private static let stateKey = "timer.state"
+
+    private func persist() {
+        guard isSet else {
+            UserDefaults.standard.removeObject(forKey: Self.stateKey)
+            return
+        }
+        var state: [String: Any] = [
+            "mode": mode.rawValue, "phase": phase.rawValue, "completed": completedPomodoros,
+            "longRest": isLongRest, "total": total, "remaining": remaining, "running": running,
+        ]
+        if let endDate { state["end"] = endDate.timeIntervalSince1970 }
+        UserDefaults.standard.set(state, forKey: Self.stateKey)
+    }
+
+    private func restore() {
+        guard let state = UserDefaults.standard.dictionary(forKey: Self.stateKey),
+              let total = state["total"] as? Double, total > 0 else { return }
+        mode = Mode(rawValue: state["mode"] as? String ?? "") ?? .simple
+        phase = Phase(rawValue: state["phase"] as? String ?? "") ?? .work
+        completedPomodoros = state["completed"] as? Int ?? 0
+        isLongRest = state["longRest"] as? Bool ?? false
+        self.total = total
+        if state["running"] as? Bool == true, let end = state["end"] as? Double {
+            endDate = Date(timeIntervalSince1970: end)
+            remaining = max(0, endDate!.timeIntervalSinceNow)
+            running = true
+            // Si terminó mientras la app estaba cerrada, suena ahora (una vez); si no,
+            // sigue contando donde iba.
+            if remaining <= 0 {
+                DispatchQueue.main.async { [weak self] in self?.finish() }
+            } else {
+                startTicking()
+            }
+        } else {
+            remaining = state["remaining"] as? Double ?? total
+            running = false
+        }
     }
 
     func start(minutes: Int, mode: Mode = .simple) {
@@ -101,6 +147,7 @@ final class NotchTimer: ObservableObject {
         guard running else { return }
         stopTicking()
         running = false
+        persist()
     }
 
     func resume() {
@@ -108,6 +155,7 @@ final class NotchTimer: ObservableObject {
         endDate = Date().addingTimeInterval(remaining)
         running = true
         startTicking()
+        persist()
     }
 
     /// Vuelve al principio de la fase actual.
@@ -124,6 +172,7 @@ final class NotchTimer: ObservableObject {
         remaining = 0
         endDate = nil
         isLongRest = false
+        persist()
     }
 
     // MARK: - Interno
@@ -134,6 +183,7 @@ final class NotchTimer: ObservableObject {
         endDate = Date().addingTimeInterval(seconds)
         running = true
         startTicking()
+        persist()
     }
 
     private func startTicking() {
@@ -164,6 +214,7 @@ final class NotchTimer: ObservableObject {
             Toast.show(L("Tiempo cumplido", "Time's up"), symbol: "timer", duration: 3)
             total = 0
             remaining = 0
+            persist()
         case .pomodoro:
             if phase == .work {
                 completedPomodoros += 1

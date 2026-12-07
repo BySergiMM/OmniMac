@@ -38,6 +38,7 @@ struct ModuleIconsSection: View {
             Text(L("Cada módulo puede tener su propio icono, con sus acciones a un clic. Ojo con llenar la barra: en un Mac con notch, los iconos de más acaban debajo de él.",
                    "Each module can have its own icon, with its actions one click away. Careful not to fill the bar: on a Mac with a notch, the extra icons end up underneath it."))
             .font(.caption).foregroundStyle(.secondary)
+            .sectionFooterStyle()
         }
     }
 }

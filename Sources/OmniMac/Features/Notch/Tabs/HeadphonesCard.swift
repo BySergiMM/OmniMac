@@ -66,7 +66,7 @@ struct HeadphonesCard: View {
                 }
             }
             .frame(width: 30, height: 30)
-            Text("\(level) %")
+            Text(percentText(level))
                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.85))
         }

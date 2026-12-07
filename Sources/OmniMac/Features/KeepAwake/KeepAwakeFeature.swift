@@ -129,8 +129,23 @@ final class KeepAwakeFeature: BaseFeature {
         // Solo actúa si la regla ya existe: nunca muestra ningún diálogo, ni instala
         // nada. Es el único uso de la regla que no pide permiso, porque solo devuelve
         // el ajuste a su valor normal.
-        DispatchQueue.global(qos: .utility).async {
-            if LidSleepControl.isAuthorized { LidSleepControl.set(false) }
+        //
+        // Va a la cola de `LidSleepControl` y no a una cola global: si al arrancar se
+        // enciende una sesión con el modo puesto, su `disablesleep 1` podía adelantarse
+        // a este `0` y quedar deshecho sin que la app lo supiera. En una cola en serie,
+        // lo que se encola primero se ejecuta primero.
+        //
+        // Los modos de prueba (`--ui-matrix`, `--snapshots`) no tocan nada: corren al
+        // lado de la OmniMac de verdad y, con la regla de sudoers (que va por usuario),
+        // le apagaban en silencio una sesión de tapa cerrada que estaba en marcha.
+        if !LidSleepControl.isTestHarness {
+            LidSleepControl.queue.async {
+                // Primero, los vigilantes de una copia anterior que murió de golpe: el
+                // relanzador abre la nueva al instante y, hasta 5 s después, el viejo
+                // vigilante podía deshacer el `disablesleep 1` de la sesión nueva.
+                LidSleepControl.killStaleWatchdogs()
+                if LidSleepControl.isAuthorized { LidSleepControl.set(false) }
+            }
         }
 
         loadEnding()
@@ -416,7 +431,7 @@ final class KeepAwakeFeature: BaseFeature {
         closedLidError = nil
         // Se lee aquí, en el hilo principal: el permiso lo da el usuario en Ajustes.
         let consented = closedLidConsent
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        LidSleepControl.queue.async { [weak self] in
             var error: String?
             switch ClosedLidRule.activation(ruleInstalled: LidSleepControl.isAuthorized, consented: consented) {
             case .useInstalledRule:
@@ -434,7 +449,7 @@ final class KeepAwakeFeature: BaseFeature {
                 let ok = error == nil
                 if ok, !(self.isActive && self.closedLidMode) {
                     // La sesión terminó (o se desmarcó la opción) mientras se autorizaba.
-                    LidSleepControl.set(false)
+                    LidSleepControl.queue.async { LidSleepControl.set(false) }
                     return
                 }
                 self.closedLidActive = ok
@@ -445,10 +460,14 @@ final class KeepAwakeFeature: BaseFeature {
 
     /// Síncrono a propósito: también se llama al salir de la app y debe terminar
     /// antes de que el proceso muera. Cuesta unas decenas de milisegundos.
+    ///
+    /// Pasa por la cola en serie para no cruzarse con un encendido pendiente. No hay
+    /// riesgo de quedarse esperando a un diálogo de contraseña: solo se llega aquí con
+    /// `closedLidActive`, es decir, cuando el encendido ya terminó.
     private func disableClosedLid() {
         guard closedLidActive else { return }
         closedLidActive = false
-        if !LidSleepControl.set(false) {
+        if !LidSleepControl.queue.sync(execute: { LidSleepControl.set(false) }) {
             closedLidError = L("No se pudo restaurar el ajuste de energía. En Terminal: sudo pmset -a disablesleep 0", "Couldn't restore the power setting. In Terminal: sudo pmset -a disablesleep 0")
         }
     }
@@ -464,7 +483,17 @@ final class KeepAwakeFeature: BaseFeature {
 ///     /usr/bin/pmset -a disablesleep 0
 ///
 /// Nada más. Se deshace con `sudo rm /etc/sudoers.d/omnimac-lid`.
+///
+/// Todo se llama desde `queue`: las órdenes a `pmset` tienen que llegar en el orden
+/// en que se pidieron, y el vigilante (`watchdogPID`) solo se toca desde ahí.
 enum LidSleepControl {
+    /// La única cola desde la que se cambia el ajuste. En serie a propósito.
+    static let queue = DispatchQueue(label: "omnimac.keepawake.lid", qos: .userInitiated)
+
+    /// El proceso que devuelve el ajuste a su sitio si OmniMac muere con él puesto.
+    /// Solo se lee y escribe desde `queue`.
+    private static var watchdogPID: pid_t = 0
+
     /// ¿Ya está instalada la regla? `sudo -n` nunca pide contraseña: si no puede, falla.
     static var isAuthorized: Bool {
         run("/usr/bin/sudo", ["-n", "-l", "/usr/bin/pmset", "-a", "disablesleep", "1"]).status == 0
@@ -473,7 +502,84 @@ enum LidSleepControl {
     /// Cambia el ajuste en silencio (solo funciona con la regla instalada).
     @discardableResult
     static func set(_ on: Bool) -> Bool {
-        run("/usr/bin/sudo", ["-n", "/usr/bin/pmset", "-a", "disablesleep", on ? "1" : "0"]).status == 0
+        let ok = run("/usr/bin/sudo", ["-n", "/usr/bin/pmset", "-a", "disablesleep", on ? "1" : "0"]).status == 0
+        if on, ok { startWatchdog() }
+        if !on { stopWatchdog() }
+        return ok
+    }
+
+    // MARK: - El vigilante
+
+    /// `disablesleep` es un ajuste del sistema: sobrevive a la app. Si OmniMac se
+    /// cuelga o se fuerza a salir con él puesto, el Mac ya no se dormiría nunca al
+    /// cerrar la tapa (hasta el siguiente arranque de OmniMac). Por eso, al ponerlo,
+    /// se lanza un proceso aparte que espera a que muera la app y lo quita, con la
+    /// misma orden que ya permite la regla (ver `ClosedLidRule.watchdogScript`).
+    ///
+    /// Se lanza en su propia sesión (`POSIX_SPAWN_SETSID`) para que no caiga con la
+    /// app, y sin heredar descriptores (`POSIX_SPAWN_CLOEXEC_DEFAULT`) para no dejar
+    /// abiertos archivos o tuberías de OmniMac mientras vive.
+    private static func startWatchdog() {
+        guard watchdogPID == 0 else { return }
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr)
+        defer { posix_spawnattr_destroy(&attr) }
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
+                                              | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
+        // La app puede tener señales bloqueadas o ignoradas; el vigilante, no: tiene
+        // que poder morir con el SIGTERM de `stopWatchdog`.
+        var noSignals = sigset_t()
+        sigemptyset(&noSignals)
+        posix_spawnattr_setsigmask(&attr, &noSignals)
+        var defaults = sigset_t()
+        sigemptyset(&defaults)
+        sigaddset(&defaults, SIGTERM)
+        sigaddset(&defaults, SIGHUP)
+        sigaddset(&defaults, SIGPIPE)
+        posix_spawnattr_setsigdefault(&attr, &defaults)
+
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        for fd in Int32(0)...2 {
+            posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", fd == 0 ? O_RDONLY : O_WRONLY, 0)
+        }
+
+        let args = ["/bin/sh", "-c", ClosedLidRule.watchdogScript, "omnimac-lid-watchdog", String(getpid())]
+        var cArgs: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) } + [nil]
+        defer { cArgs.forEach { free($0) } }
+        var pid: pid_t = 0
+        if posix_spawn(&pid, "/bin/sh", &actions, &attr, &cArgs, environ) == 0 {
+            watchdogPID = pid
+        }
+    }
+
+    /// Apagado normal: el vigilante ya no hace falta. Se mata su sesión entera (el
+    /// shell y el `sleep` que esté esperando) y se recoge para no dejar un zombi.
+    private static func stopWatchdog() {
+        guard watchdogPID > 0 else { return }
+        let pid = watchdogPID
+        watchdogPID = 0
+        kill(-pid, SIGTERM)
+        var status: Int32 = 0
+        waitpid(pid, &status, 0)
+    }
+
+    /// La app corre como banco de pruebas, al lado de la de verdad.
+    static let isTestHarness = CommandLine.arguments.contains("--ui-matrix")
+        || CommandLine.arguments.contains("--snapshots")
+
+    /// Mata los vigilantes que dejó una copia anterior de OmniMac. Solo se llama al
+    /// arrancar, antes de que esta copia lance el suyo: cualquiera que quede es de una
+    /// copia que ya no está. `pkill -U` se limita a los procesos de este usuario.
+    static func killStaleWatchdogs() {
+        let pkill = Process()
+        pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        pkill.arguments = ["-U", String(getuid()), "-f", "omnimac-lid-watchdog"]
+        pkill.standardOutput = FileHandle.nullDevice
+        pkill.standardError = FileHandle.nullDevice
+        try? pkill.run()
+        pkill.waitUntilExit()
     }
 
     /// Primera vez: instala la regla (validada con `visudo`) y activa el ajuste, todo
@@ -489,7 +595,7 @@ enum LidSleepControl {
         guard let script = NSAppleScript(source: source) else { return L("No se pudo preparar la autorización.", "Couldn't prepare the authorization.") }
         var error: NSDictionary?
         script.executeAndReturnError(&error)
-        guard let error else { return nil }
+        guard let error else { startWatchdog(); return nil }
         if (error[NSAppleScript.errorNumber] as? Int) == -128 { return L("Autorización cancelada.", "Authorization cancelled.") }
         return (error[NSAppleScript.errorMessage] as? String) ?? L("No se pudo autorizar.", "Couldn't authorize.")
     }

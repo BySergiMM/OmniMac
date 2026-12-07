@@ -50,6 +50,7 @@ struct AppCleanerPage: View {
             Text(L("Elige una app y verás lo que deja por el sistema. Todo va a la papelera, así que siempre se puede recuperar.",
                    "Pick an app and you'll see what it leaves behind. Everything goes to the Trash, so it can always be recovered."))
             .font(.caption).foregroundStyle(.secondary)
+            .sectionFooterStyle()
         }
 
         Section {
@@ -172,17 +173,20 @@ struct AppCleanerPage: View {
         } header: {
             Text(L("Restos de apps que ya no tienes", "Leftovers from apps you no longer have"))
         } footer: {
-            if !cleaner.orphans.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("Ninguno viene marcado, y con razón: algunos pueden ser de ayudantes de apps que sí tienes o de cosas instaladas fuera de la carpeta Aplicaciones. Mira el identificador antes de marcar.",
-                           "None are ticked, and for good reason: some may belong to helpers of apps you do have, or to things installed outside your Applications folder. Check the identifier before ticking."))
-                    // Que el aviso del sistema no pille por sorpresa: aparece al medir,
-                    // no al buscar, y decir que no solo cuesta los tamaños.
-                    Text(L("Para saber cuánto ocupan hay que leer dentro, y macOS pedirá permiso para acceder a los datos de otras apps. Si dices que no, la lista sigue estando; solo te quedas sin los tamaños.",
-                           "Working out how much space they take means reading inside them, so macOS will ask for permission to access other apps' data. If you say no, the list still works — you just won't see the sizes."))
+            Group {
+                if !cleaner.orphans.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(L("Ninguno viene marcado, y con razón: algunos pueden ser de ayudantes de apps que sí tienes o de cosas instaladas fuera de la carpeta Aplicaciones. Mira el identificador antes de marcar.",
+                               "None are ticked, and for good reason: some may belong to helpers of apps you do have, or to things installed outside your Applications folder. Check the identifier before ticking."))
+                        // Que el aviso del sistema no pille por sorpresa: aparece al medir,
+                        // no al buscar, y decir que no solo cuesta los tamaños.
+                        Text(L("Para saber cuánto ocupan hay que leer dentro, y macOS pedirá permiso para acceder a los datos de otras apps. Si dices que no, la lista sigue estando; solo te quedas sin los tamaños.",
+                               "Working out how much space they take means reading inside them, so macOS will ask for permission to access other apps' data. If you say no, the list still works — you just won't see the sizes."))
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                 }
-                .font(.caption).foregroundStyle(.secondary)
             }
+            .sectionFooterStyle()
         }
     }
 
@@ -233,11 +237,14 @@ struct AppCleanerPage: View {
         } header: {
             Text(L("Restos", "Leftovers"))
         } footer: {
-            if cleaner.leftovers.contains(where: \.needsAdmin) {
-                Text(L("Los que están fuera de tu carpeta de usuario necesitan contraseña de administrador; van desmarcados.",
-                       "The ones outside your home folder need an administrator password, so they start unticked."))
-                .font(.caption).foregroundStyle(.secondary)
+            Group {
+                if cleaner.leftovers.contains(where: \.needsAdmin) {
+                    Text(L("Los que están fuera de tu carpeta de usuario necesitan contraseña de administrador; van desmarcados.",
+                           "The ones outside your home folder need an administrator password, so they start unticked."))
+                    .font(.caption).foregroundStyle(.secondary)
+                }
             }
+            .sectionFooterStyle()
         }
 
         Section {
@@ -252,7 +259,9 @@ struct AppCleanerPage: View {
                     Text(L("Mover a la papelera · \(cleaner.checkedSizeText)",
                            "Move to Trash · \(cleaner.checkedSizeText)"))
                 }
-                .disabled(cleaner.checked.isEmpty)
+                // Mientras se buscan restos la lista aún no está completa: confirmar
+                // ahora dejaría fuera lo que falta por aparecer.
+                .disabled(cleaner.checked.isEmpty || cleaner.scanning)
                 .confirmationDialog(L("¿Mandar a la papelera \(cleaner.checked.count) elementos de \(app.name)?",
                                       "Move \(cleaner.checked.count) items belonging to \(app.name) to the Trash?"),
                                     isPresented: $confirming, titleVisibility: .visible) {

@@ -531,7 +531,7 @@ final class MixEngine {
 
         let aggregateDescription: [String: Any] = [
             kAudioAggregateDeviceNameKey: L("OmniMac Mezclador", "OmniMac Mixer"),
-            kAudioAggregateDeviceUIDKey: "com.seergiii.omnimac.mixer",
+            kAudioAggregateDeviceUIDKey: AudioSystem.mixerDeviceUID,
             kAudioAggregateDeviceMainSubDeviceKey: outputUID,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,

@@ -23,6 +23,19 @@ enum AudioSystem {
 
     // MARK: Dispositivos
 
+    /// UID del dispositivo agregado que crea el mezclador por app (`AppVolumeMixer`).
+    static let mixerDeviceUID = "com.seergiii.omnimac.mixer"
+
+    /// ¿Es un dispositivo que ha creado la propia OmniMac? El agregado del mezclador es
+    /// privado, pero privado quiere decir «solo lo ve quien lo crea», y quien lo crea
+    /// somos nosotros: salía en el selector de salida y en la prioridad de salidas, y
+    /// elegirlo mandaba el sonido a un aparato que desaparece al parar el mezclador.
+    /// Se mira el prefijo para que cualquier otro que se cree después tampoco se cuele.
+    static func isOwnDevice(uid: String?) -> Bool {
+        guard let uid else { return false }
+        return uid == mixerDeviceUID || uid.hasPrefix("com.seergiii.omnimac.")
+    }
+
     static func devices() -> [AudioDevice] {
         var addr = address(kAudioHardwarePropertyDevices)
         var size: UInt32 = 0
@@ -33,7 +46,7 @@ enum AudioSystem {
         return ids.compactMap { id in
             let output = streamCount(id, kAudioObjectPropertyScopeOutput) > 0
             let input = streamCount(id, kAudioObjectPropertyScopeInput) > 0
-            guard output || input, let name = name(of: id) else { return nil }
+            guard output || input, !isOwnDevice(uid: uid(of: id)), let name = name(of: id) else { return nil }
             return AudioDevice(id: id, name: name, hasOutput: output, hasInput: input)
         }
     }

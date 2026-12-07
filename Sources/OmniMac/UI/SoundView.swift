@@ -27,7 +27,7 @@ struct SoundPage: View {
                         HStack(spacing: 10) {
                             Slider(value: $feature.outputVolume, in: 0...1)
                                 .frame(width: 170)
-                            Text("\(Int(feature.outputVolume * 100)) %")
+                            Text(percentText(Int(feature.outputVolume * 100)))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                                 .frame(width: 44, alignment: .trailing)
@@ -61,6 +61,7 @@ struct SoundPage: View {
                     Text(L("Volumen por app", "Per-app volume"))
                 } footer: {
                     Text(L("Capta el audio de esa app (macOS pide permiso una vez, «grabar el audio del sistema») y lo reproduce al nivel elegido; las apps al 100 % no se tocan. También desde la pestaña Sonido del notch.", "Captures that app's audio (macOS asks once for “record system audio”) and plays it at the chosen level; apps at 100% are left alone. Also from the notch's Sound tab."))
+                    .sectionFooterStyle()
                 }
 
                 OutputPrioritySection(priority: feature.priority, available: feature.outputDevices)
@@ -74,6 +75,7 @@ struct SoundPage: View {
                 } footer: {
                     Text(L("Diez bandas para todo lo que suena en el Mac. Con alguna banda movida, OmniMac capta el audio del sistema (el mismo permiso que el volumen por app) para poder filtrarlo; con todo a cero no capta nada.",
                            "Ten bands for everything playing on the Mac. With any band moved, OmniMac captures system audio (the same permission as per-app volume) so it can filter it; with everything at zero it captures nothing."))
+                    .sectionFooterStyle()
                 }
 
                 Section(L("Entrada", "Input")) {
@@ -93,7 +95,7 @@ struct SoundPage: View {
                         HStack(spacing: 10) {
                             Slider(value: $feature.inputVolume, in: 0...1)
                                 .frame(width: 170)
-                            Text("\(Int(feature.inputVolume * 100)) %")
+                            Text(percentText(Int(feature.inputVolume * 100)))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                                 .frame(width: 44, alignment: .trailing)
@@ -109,6 +111,7 @@ struct SoundPage: View {
                     Text(L("Atajos", "Shortcuts"))
                 } footer: {
                     Text(L("Lo mismo que Ajustes del Sistema › Sonido, pero a un clic y también desde el menú de OmniMac. El balance solo aparece si el dispositivo lo admite.", "The same as System Settings › Sound, one click away and also from OmniMac's menu. Balance only appears if the device supports it."))
+                    .sectionFooterStyle()
                 }
             }
         }
@@ -144,7 +147,7 @@ struct AppVolumeList: View {
                         Slider(value: Binding(get: { Double(app.volume) },
                                               set: { mixer.setVolume(Float($0), for: app) }),
                                in: 0...Double(AppVolumeMixer.maxVolume))
-                        Text("\(Int(app.volume * 100)) %")
+                        Text(percentText(Int(app.volume * 100)))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .frame(width: 44, alignment: .trailing)

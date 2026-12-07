@@ -38,9 +38,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         PermissionsMonitor.shared.startWatching()
         if let window, !window.isVisible {
             installFreshContent()
+            // La ventana recuerda su tamaño, y el de fábrica (880×620) no cabe en todas
+            // las pantallas: en una de 1280×720 la zona útil se queda en unos 650 de alto.
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+                let fitted = Self.fittedSize(window.frame.size, in: visible.size)
+                if fitted != window.frame.size { window.setContentSize(window.contentRect(forFrameRect: CGRect(origin: .zero, size: fitted)).size) }
+            }
             window.center()
         }
         window?.showInFront()
+    }
+
+    /// El tamaño que cabe en la zona útil de la pantalla: igual si ya cabe, recortado
+    /// por el lado que sobre si no.
+    static func fittedSize(_ size: CGSize, in visible: CGSize) -> CGSize {
+        CGSize(width: min(size.width, visible.width), height: min(size.height, visible.height))
     }
 
     func windowWillClose(_ notification: Notification) {

@@ -130,6 +130,16 @@ final class WindowSwitcherFeature: BaseFeature {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
+            // Mientras el tap estuvo apagado se ha podido perder la suelta de ⌘: sin
+            // ella, la sesión seguiría abierta tragándose todo el teclado. Se mira el
+            // teclado de verdad: si la tecla ya no está pulsada, se cierra sin cambiar
+            // de ventana (no sabemos qué quería el usuario); si sigue pulsada, la
+            // sesión sigue, porque un tirón del hilo principal no es motivo para
+            // quitarle el selector de delante.
+            let held = CGEventSource.flagsState(.combinedSessionState)
+            if Self.sessionIsStale(active: sessionActive, flags: held, modifier: sessionModifier) {
+                endSession(commit: false)
+            }
             return Unmanaged.passUnretained(event)
 
         case .keyDown:
@@ -150,6 +160,14 @@ final class WindowSwitcherFeature: BaseFeature {
     private func handleKeyDown(_ event: CGEvent) -> Unmanaged<CGEvent>? {
         let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
         let flags = event.flags
+
+        // Red de seguridad: si llega una tecla con la sesión abierta pero ya sin su
+        // modificador pulsado, la suelta se perdió por el camino (el tap estuvo
+        // apagado, otra app se la quedó…). Se cierra la sesión sin confirmar y la
+        // tecla sigue su curso como si el selector no existiera.
+        if Self.sessionIsStale(active: sessionActive, flags: flags, modifier: sessionModifier) {
+            endSession(commit: false)
+        }
 
         if !sessionActive {
             let isTab = keyCode == Int(kVK_Tab) && !flags.contains(.maskControl)
@@ -184,6 +202,13 @@ final class WindowSwitcherFeature: BaseFeature {
             }
         }
         return nil
+    }
+
+    /// ¿Hay una sesión abierta a la que ya no sujeta nadie? Solo el modificador con el
+    /// que se abrió la mantiene viva: si una tecla llega sin él, se soltó sin que lo
+    /// viéramos.
+    static func sessionIsStale(active: Bool, flags: CGEventFlags, modifier: CGEventFlags) -> Bool {
+        active && !flags.contains(modifier)
     }
 
     /// Letras, números y espacio que se escriben con el selector abierto (para buscar).

@@ -102,14 +102,16 @@ final class AppCleaner: ObservableObject {
         leftovers = []
         checked = [app.url]      // la app, siempre marcada
         scanning = true
+        let others = Set(apps.map(\.bundleID)).subtracting([app.bundleID])
         Task.detached(priority: .userInitiated) {
-            let found = Self.scanLeftovers(for: app)
+            let found = Self.scanLeftovers(for: app, otherAppIDs: others)
             await MainActor.run {
                 guard self.selected == app else { return }   // se cambió de app mientras tanto
                 self.leftovers = found
                 // Los de dentro de la carpeta del usuario van marcados; los del
                 // sistema no, porque piden contraseña de administrador.
-                self.checked.formUnion(found.filter { !$0.needsAdmin }.map(\.url))
+                // Los que solo coinciden por el nombre, tampoco: pueden ser de otra app.
+                self.checked.formUnion(found.filter { !$0.needsAdmin && !$0.nameOnly }.map(\.url))
                 self.scanning = false
             }
         }
@@ -121,7 +123,7 @@ final class AppCleaner: ObservableObject {
         checked = []
     }
 
-    nonisolated private static func scanLeftovers(for app: InstalledApp) -> [Leftover] {
+    nonisolated private static func scanLeftovers(for app: InstalledApp, otherAppIDs: Set<String>) -> [Leftover] {
         let fm = FileManager.default
         var result: [Leftover] = []
         for place in LeftoverPlace.all {
@@ -130,12 +132,16 @@ final class AppCleaner: ObservableObject {
             for name in names where LeftoverMatcher.belongs(fileName: name,
                                                             bundleID: app.bundleID,
                                                             appName: app.name,
-                                                            allowNameMatch: place.allowNameMatch) {
+                                                            allowNameMatch: place.allowNameMatch,
+                                                            otherAppIDs: otherAppIDs) {
                 let url = folder.appending(path: name)
+                let byID = LeftoverMatcher.belongs(fileName: name, bundleID: app.bundleID, appName: app.name,
+                                                   allowNameMatch: false, otherAppIDs: otherAppIDs)
                 result.append(Leftover(place: place.title,
                                        url: url,
                                        size: CacheCleaner.directorySize(url),
-                                       needsAdmin: !place.inHome))
+                                       needsAdmin: !place.inHome,
+                                       nameOnly: !byID))
             }
 
             // Segunda pasada: las apps que guardan sus cosas dentro de una carpeta
@@ -381,6 +387,17 @@ final class AppCleaner: ObservableObject {
     /// Manda a la papelera lo marcado. Devuelve cuántos elementos no pudo mover.
     @discardableResult
     func trashChecked() -> Int {
+        // Una app abierta no se manda a la papelera: sigue funcionando desde la
+        // papelera, vuelve a escribir sus preferencias y cachés justo después de
+        // quitarlas y, al cerrarse, puede dejar sus datos a medias. Mejor no tocar
+        // nada y pedir que se cierre.
+        if let selected, checked.contains(selected.url),
+           !NSRunningApplication.runningApplications(withBundleIdentifier: selected.bundleID).isEmpty {
+            lastResult = L("\(selected.name) está abierta. Ciérrala y vuelve a intentarlo; no se ha movido nada.",
+                           "\(selected.name) is running. Quit it and try again; nothing was moved.")
+            protectedPaths = []
+            return 0
+        }
         // Los restos primero y la app al final: si algo falla, no dejamos una app a
         // medio desinstalar sin sus datos.
         var targets: [(url: URL, size: Int64)] = leftovers.filter { checked.contains($0.url) }

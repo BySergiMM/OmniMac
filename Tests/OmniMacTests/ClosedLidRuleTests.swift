@@ -14,6 +14,17 @@ final class ClosedLidRuleTests: XCTestCase {
         ])
     }
 
+    func testTheWatchdogOnlyRunsTheTurnOffCommandTheRuleAllows() {
+        let script = ClosedLidRule.watchdogScript
+        // Espera al PID que recibe como argumento, no a uno grabado en el texto.
+        XCTAssertTrue(script.hasPrefix("while /bin/kill -0 \"$1\""))
+        // Al final, exactamente la orden de apagado de la regla y sin pedir contraseña.
+        XCTAssertTrue(script.hasSuffix("/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0"))
+        XCTAssertTrue(script.hasSuffix(ClosedLidRule.allowedCommands[1]))
+        // Nunca vuelve a encender el ajuste.
+        XCTAssertFalse(script.contains("disablesleep 1"))
+    }
+
     func testTheSudoersLineGrantsOnlyThoseCommandsToThatUser() {
         let line = ClosedLidRule.sudoersLine(for: "sergi")
         XCTAssertEqual(line, "sergi ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0")

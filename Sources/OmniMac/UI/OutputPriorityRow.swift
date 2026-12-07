@@ -31,11 +31,14 @@ struct OutputPrioritySection: View {
         } header: {
             Text(L("Prioridad de salidas", "Output priority"))
         } footer: {
-            if priority.isEnabled {
-                Text(L("Arrastra para ordenar, o botón derecho › Subir / Bajar. Los que estén desconectados se recuerdan igual.",
-                       "Drag to reorder, or right-click › Move up / Move down. Disconnected ones are remembered too."))
-                .font(.caption).foregroundStyle(.secondary)
+            Group {
+                if priority.isEnabled {
+                    Text(L("Arrastra para ordenar, o botón derecho › Subir / Bajar. Los que estén desconectados se recuerdan igual.",
+                           "Drag to reorder, or right-click › Move up / Move down. Disconnected ones are remembered too."))
+                    .font(.caption).foregroundStyle(.secondary)
+                }
             }
+            .sectionFooterStyle()
         }
     }
 }

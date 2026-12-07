@@ -15,6 +15,7 @@ struct MenuBarPage: View {
                 Text(L("No necesita ningún permiso: OmniMac solo coloca dos iconos suyos y usa el ancho de uno de ellos para empujar a los demás fuera de la vista.",
                        "It needs no permissions: OmniMac just places two icons of its own and uses the width of one of them to push the others out of sight."))
                 .font(.caption).foregroundStyle(.secondary)
+                .sectionFooterStyle()
             }
 
             if feature.isEnabled {

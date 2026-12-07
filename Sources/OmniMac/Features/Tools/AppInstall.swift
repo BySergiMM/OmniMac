@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Qué hay en una ruta, sin seguir enlaces simbólicos: `FileManager.fileExists` y compañía
 /// sí los siguen, y un enlace llamado `Foo.app` que apunta a otra parte pasaría por la app.
@@ -44,6 +44,10 @@ enum AppInstall {
         /// El último paso: poner la copia en su sitio (origen, destino). Entra por aquí para
         /// poder probar qué pasa cuando falla justo después de mandar la anterior a la papelera.
         var place: (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
+        /// ¿Hay una app abierta con este identificador de paquete?
+        var isRunning: (String) -> Bool = {
+            !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty
+        }
     }
 
     enum Failure: Error, Equatable {
@@ -57,6 +61,9 @@ enum AppInstall {
         /// prefiere no instalar a instalar saltándose la revisión de Gatekeeper.
         case quarantineNotApplied
         case replaceFailed(String)
+        /// La app que se iba a cambiar está abierta (el nombre, sin «.app»): hay que
+        /// cerrarla antes.
+        case appRunning(String)
     }
 
     /// Instala `source` (la app dentro del disco montado) en `folder` y devuelve dónde ha
@@ -102,6 +109,17 @@ enum AppInstall {
             guard environment.writeQuarantine(value, staged) else { return .failure(.quarantineNotApplied) }
         }
 
+        // Cambiar una app abierta la deja funcionando desde la papelera con sus
+        // archivos movidos debajo: puede fallar de cualquier manera, y la nueva no se
+        // usaría hasta reiniciarla igualmente. Se mira la que llega y la que hay
+        // (pueden tener identificadores distintos si cambió de nombre).
+        if ItemKind.of(target) != .missing {
+            let ids = [bundleIdentifier(of: staged), bundleIdentifier(of: target)].compactMap { $0 }
+            if ids.contains(where: environment.isRunning) {
+                return .failure(.appRunning(String(name.dropLast(4))))
+            }
+        }
+
         // Hasta aquí no se ha tocado nada de lo que ya había.
         var trashed: URL?
         // `ItemKind` y no `fileExists`: este último sigue los enlaces, y un enlace roto con ese
@@ -121,6 +139,16 @@ enum AppInstall {
             return .failure(.replaceFailed(error.localizedDescription))
         }
         return .success(target)
+    }
+
+    /// El identificador del paquete, leído del Info.plist directamente: `Bundle(url:)`
+    /// guarda en caché lo que leyó de una ruta, y aquí la misma ruta cambia de app.
+    static func bundleIdentifier(of app: URL) -> String? {
+        let plist = app.appending(path: "Contents/Info.plist")
+        guard let data = try? Data(contentsOf: plist),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { return nil }
+        return info["CFBundleIdentifier"] as? String
     }
 
     // MARK: - Lo que deja una instalación interrumpida

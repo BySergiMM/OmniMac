@@ -11,7 +11,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if handOverToRunningCopy() { return }
+        // Tope de 1 s para cualquier llamada de Accesibilidad que no ponga el suyo. El
+        // de serie es de unos 6 s por llamada: si una app colgada no contesta, el hilo
+        // principal se queda esperando y, con un `CGEventTap` de teclado puesto (⌘Tab,
+        // atajos), macOS deja de entregar teclas a todo el sistema mientras tanto.
+        // Fijado en el elemento de todo el sistema vale para todos los demás.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
         NSApp.setActivationPolicy(.accessory)
+        // `OmniMac --ui-matrix`: banco de pruebas de la interfaz. Antes de crear ningún
+        // icono, para no ensuciar la barra de nadie mientras se fotografían las ventanas.
+        if UIMatrix.isRequested { UIMatrix.run(); return }
         Notifier.install()
         DistributedNotificationCenter.default().addObserver(forName: Self.showSettingsNotification,
                                                             object: nil, queue: .main) { _ in

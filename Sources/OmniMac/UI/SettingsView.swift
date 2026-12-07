@@ -60,7 +60,11 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .home: Brand.accent
         case .keepAwake: .orange
         case .switcher: .blue
-        case .notch: Color(white: 0.2)
+        // Negro como el notch, pero en oscuro un gris más claro: con el gris 0,2 la
+        // baldosa se fundía con el fondo de la ventana y solo se veía el dibujo.
+        case .notch: Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.4, alpha: 1) : NSColor(white: 0.2, alpha: 1)
+        })
         case .snapping: .teal
         case .clipboard: .yellow
         case .tools: .gray
@@ -76,7 +80,12 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @ObservedObject var manager: FeatureManager
     @ObservedObject private var permissions = PermissionsMonitor.shared
-    @State private var page: SettingsPage? = .home
+    @State private var page: SettingsPage?
+
+    init(manager: FeatureManager, initialPage: SettingsPage = .home) {
+        self.manager = manager
+        _page = State(initialValue: initialPage)
+    }
 
     private var axGranted: Bool { permissions.accessibilityGranted }
 
@@ -105,7 +114,10 @@ struct SettingsView: View {
                 .navigationTitle((page ?? .home).title)
                 .modifier(SolidToolbar())
         }
-        .frame(minWidth: 860, minHeight: 600)
+        // Cabe en pantallas de 1024×640 y 1280×720 (con el Dock y la barra de menús):
+        // con 860×600 la ventana no entraba entera y el borde de abajo quedaba fuera.
+        // Las páginas son `Form`, que se desplazan solas cuando falta alto.
+        .frame(minWidth: 760, minHeight: 460)
         .tint(Brand.accent)
     }
 
@@ -419,7 +431,7 @@ struct HomePage: View {
                             .foregroundStyle(.secondary)
                         Text(L("Versión \(Brand.version) · gratis y de código abierto", "Version \(Brand.version) · free and open source"))
                             .font(.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .padding(.vertical, 4)
@@ -433,10 +445,20 @@ struct HomePage: View {
                 ForEach(manager.all) { feature in
                     ModuleRow(feature: feature)
                 }
+                // En macOS 27 el `Form` sacaba de la tarjeta la última vista de esta
+                // sección (el buscador de comandos salía suelto debajo). Esta, vacía y
+                // sin alto, es la que se lleva ahora.
+                Color.clear.frame(height: 0).accessibilityHidden(true)
             } header: {
-                Text(L("Módulos", "Modules"))
-            } footer: {
-                Text(L("Cada módulo se activa o desactiva aquí; sus opciones están en su página de la barra lateral.", "Each module switches on or off here; its options live on its own page in the sidebar."))
+                // La nota va bajo el título y no como pie: en macOS 27 el `Form` sacaba
+                // la última fila (el buscador de comandos) de la tarjeta y la ponía al
+                // lado del pie, en la misma línea.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Módulos", "Modules"))
+                    Text(L("Cada módulo se activa o desactiva aquí; sus opciones están en su página de la barra lateral.", "Each module switches on or off here; its options live on its own page in the sidebar."))
+                        .font(.caption).fontWeight(.regular)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section("General") {
@@ -534,6 +556,8 @@ struct ModuleRow: View {
         case "clipboard": .clipboard
         case "tools": .tools
         case "sound": .sound
+        case "menubar": .menuBar
+        case "commandbar": .commandBar
         default: nil
         }
     }
@@ -566,6 +590,16 @@ struct KeepAwakePage: View {
         var date = untilTime
         if date <= Date() { date = Calendar.current.date(byAdding: .day, value: 1, to: date) ?? date }
         return date
+    }
+
+    static let keepAwakeTimers: [(label: String, minutes: Int)] = [
+        ("15 min", 15), ("30 min", 30), ("1 h", 60), ("2 h", 120), ("4 h", 240), ("8 h", 480),
+    ]
+
+    private var noLimitButton: some View {
+        Button(L("Sin límite", "No limit")) { feature.activate(minutes: nil) }
+            .buttonStyle(.borderedProminent)
+            .fixedSize()
     }
 
     var body: some View {
@@ -606,15 +640,25 @@ struct KeepAwakePage: View {
                         }
                     } else {
                         SettingRow(title: L("Empezar", "Start"), subtitle: L("Sin límite o con temporizador.", "Indefinitely or with a timer.")) {
-                            HStack(spacing: 6) {
-                                Button(L("Sin límite", "No limit")) { feature.activate(minutes: nil) }
-                                    .buttonStyle(.borderedProminent)
-                                Button("15 min") { feature.activate(minutes: 15) }
-                                Button("30 min") { feature.activate(minutes: 30) }
-                                Button("1 h") { feature.activate(minutes: 60) }
-                                Button("2 h") { feature.activate(minutes: 120) }
-                                Button("4 h") { feature.activate(minutes: 240) }
-                                Button("8 h") { feature.activate(minutes: 480) }
+                            // En la ventana mínima (760 de ancho) los siete botones no caben y
+                            // SwiftUI los recortaba a «Sin li…» y «15…». Si no caben, los
+                            // temporizadores pasan a un menú y el botón principal se queda.
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 6) {
+                                    noLimitButton
+                                    ForEach(Self.keepAwakeTimers, id: \.minutes) { timer in
+                                        Button(timer.label) { feature.activate(minutes: timer.minutes) }.fixedSize()
+                                    }
+                                }
+                                HStack(spacing: 6) {
+                                    noLimitButton
+                                    Menu(L("Temporizador", "Timer")) {
+                                        ForEach(Self.keepAwakeTimers, id: \.minutes) { timer in
+                                            Button(timer.label) { feature.activate(minutes: timer.minutes) }
+                                        }
+                                    }
+                                    .fixedSize()
+                                }
                             }
                             .controlSize(.small)
                         }
@@ -673,6 +717,7 @@ struct KeepAwakePage: View {
                     Text(L("Opciones", "Options"))
                 } footer: {
                     Text(ClosedLidRule.settingsFooter(spanish: Localization.isSpanish))
+                    .sectionFooterStyle()
                 }
 
                 Section {
@@ -686,6 +731,7 @@ struct KeepAwakePage: View {
                     Text(L("Activar automáticamente", "Turn on automatically"))
                 } footer: {
                     Text(L("También puedes activarlo desde el icono de la barra de menús o desde el notch.", "You can also turn it on from the menu-bar icon or from the notch."))
+                    .sectionFooterStyle()
                 }
             }
         }
@@ -731,6 +777,7 @@ struct SwitcherPage: View {
                     Text(L("Cómo se usa", "How to use it"))
                 } footer: {
                     Text(L("Mientras este módulo está activo, el selector nativo de macOS queda sustituido.", "While this module is on, the native macOS switcher is replaced."))
+                    .sectionFooterStyle()
                 }
             }
         }
@@ -759,7 +806,7 @@ struct NotchPage: View {
                         HStack(spacing: 10) {
                             Slider(value: $hoverDelay, in: 0.1...1.0, step: 0.1)
                                 .frame(width: 140)
-                            Text(String(format: "%.1f s", hoverDelay))
+                            Text(hoverDelay.formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: Localization.code))) + " s")
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                                 .frame(width: 36, alignment: .trailing)
@@ -804,6 +851,7 @@ struct NotchPage: View {
                         Text(L("Apaga lo que no uses: su icono desaparece del notch al momento. Rendimiento va siempre a la derecha.",
                                "Switch off what you don't use: its icon disappears from the notch at once. Performance always sits on the right."))
                     }
+                    .sectionFooterStyle()
                 }
 
                 Section(L("Botones de la cabecera", "Header buttons")) {
@@ -871,6 +919,7 @@ struct NotchPage: View {
                     Text(L("Avisos", "Notices"))
                 } footer: {
                     Text(L("Con el notch abierto u oculto (pantalla completa), el aviso sale abajo.", "With the notch open or hidden (full screen), the notice appears at the bottom."))
+                    .sectionFooterStyle()
                 }
 
                 Section {
@@ -883,6 +932,7 @@ struct NotchPage: View {
                 } footer: {
                     Text(L("Necesita el permiso de Accesibilidad. Con el notch abierto, a pantalla completa, en un monitor externo o con una salida de audio sin volumen propio, macOS sigue enseñando el suyo. La retroiluminación del teclado no cambia.",
                            "Needs the Accessibility permission. With the notch open, in full screen, on an external display or with an audio output that has no volume of its own, macOS still shows its own. Keyboard backlight is unchanged."))
+                    .sectionFooterStyle()
                 }
 
                 Section {
@@ -909,6 +959,7 @@ struct NotchPage: View {
                     Text(L("Temporizador y Pomodoro", "Timer and Pomodoro"))
                 } footer: {
                     Text(L("Pulsa Intro en los tiempos rápidos para guardarlos.", "Press Return in the quick times to save them."))
+                    .sectionFooterStyle()
                 }
 
                 Section {
@@ -926,6 +977,7 @@ struct NotchPage: View {
                     Text(L("Auriculares", "Headphones"))
                 } footer: {
                     Text(L("Sin permisos extra: la app se entera por CoreAudio en cuanto aparecen los auriculares y lee la batería con la información del sistema. Funciona con AirPods (todos), AirPods Max y Beats.", "No extra permissions: the app hears about the headphones through CoreAudio as soon as they appear and reads the battery from System Information. Works with all AirPods, AirPods Max and Beats."))
+                    .sectionFooterStyle()
                 }
 
                 Section(L("Otros", "Other")) {
@@ -1013,6 +1065,7 @@ struct SnappingPage: View {
                     Text(L("Disposiciones", "Layouts"))
                 } footer: {
                     Text(L("Sin abrir Ajustes: ⌃⌥ + número guarda la disposición actual si ese número está libre, o la aplica si ya tiene una; mantén pulsado el atajo para liberar el número. ⌃⌥0 deshace la última aplicada.", "Without opening Settings: ⌃⌥ + number saves the current layout if that number is free, or applies it if it already has one; hold the shortcut to free the number. ⌃⌥0 undoes the last one applied."))
+                    .sectionFooterStyle()
                 }
 
                 Section {
@@ -1026,6 +1079,7 @@ struct SnappingPage: View {
                     // Magnet ya tiene ⌃⌥ y las flechas cogidas.
                     Text(L("Pulsa un atajo y teclea el que quieras; ⎋ cancela y ⌫ lo deja sin atajo. Si tienes Rectangle o Magnet, los que estén en amarillo son los que no se han podido reservar. «Restaurar» devuelve la ventana a como estaba antes del primer ajuste.",
                            "Click a shortcut and type the one you want; ⎋ cancels and ⌫ leaves it with none. If you have Rectangle or Magnet, the ones in yellow are those OmniMac couldn't claim. “Restore” returns the window to how it was before the first snap."))
+                    .sectionFooterStyle()
                 }
 
                 Section {
@@ -1092,6 +1146,7 @@ struct ClipboardPage: View {
                     Text(L("Opciones", "Options"))
                 } footer: {
                     Text(L("Guarda texto, imágenes y archivos.", "Saves text, images and files."))
+                    .sectionFooterStyle()
                 }
 
                 Section {
@@ -1121,6 +1176,7 @@ struct ClipboardPage: View {
                 } footer: {
                     Text(L("Al copiar se mira qué app tienes delante. Lo que una app marque como confidencial no se guarda nunca, esté en la lista o no; eso sí, si copias desde la extensión del gestor en el navegador, la app de delante es el navegador.",
                            "When you copy, it looks at which app is in front. Anything an app marks as confidential is never saved, list or no list; but when you copy from your manager's browser extension, the app in front is the browser."))
+                    .sectionFooterStyle()
                 }
 
                 Section {
@@ -1302,6 +1358,7 @@ struct ToolsPage: View {
                     Text(L("De noche, el brillo más bajo de macOS sigue siendo mucho. Esto pone un velo negro por encima de todo: no toca el hardware ni la retroiluminación, así que no gasta batería ni desgasta la pantalla. Subir por encima del máximo es otra cosa: no se puede sin trucos, solo funciona en pantallas XDR y mantener el panel por encima de su tope calienta el equipo y consume bastante más, que es justo por lo que Apple lo limita. Por eso no está.",
                            "At night, macOS's lowest brightness is still too much. This lays a black veil over everything: it doesn't touch the hardware or the backlight, so it costs no battery and doesn't wear the panel. Going above the maximum is a different matter: it can't be done without tricks, only works on XDR displays, and holding the panel above its ceiling heats the machine and draws considerably more power — which is exactly why Apple caps it. That's why it isn't here."))
                         .font(.caption).foregroundStyle(.secondary)
+                    .sectionFooterStyle()
                 }
 
                 Section {
@@ -1316,6 +1373,7 @@ struct ToolsPage: View {
                     Text(L("Pulsa un atajo y teclea el que quieras. ⎋ cancela y ⌫ lo deja sin atajo, por si prefieres esa combinación para otra app.",
                            "Click a shortcut and type the one you want. ⎋ cancels and ⌫ leaves it with none, in case you'd rather keep that combination for another app."))
                         .font(.caption).foregroundStyle(.secondary)
+                    .sectionFooterStyle()
                 }
             }
         }
@@ -1344,6 +1402,7 @@ struct CommandBarPage: View {
                     Text(L("Viene apagado de fábrica por una razón: ⌥Espacio es el atajo de Raycast y de Alfred. Si usas alguno de los dos, cámbiale aquí el atajo a OmniMac antes de encenderlo y no se pelearán.",
                            "It ships turned off for a reason: ⌥Space is Raycast's and Alfred's shortcut. If you use either, give OmniMac a different shortcut here before turning it on and they won't fight."))
                         .font(.caption).foregroundStyle(.secondary)
+                    .sectionFooterStyle()
                 }
 
                 Section {
@@ -1358,5 +1417,20 @@ struct CommandBarPage: View {
                 }
             }
         }
+    }
+}
+
+extension View {
+    /// Pie de sección de Ajustes: pequeño, gris y pegado a la izquierda.
+    ///
+    /// En macOS 27 el `Form` agrupado pinta los pies con letra de cuerpo y alineados a la
+    /// derecha (el banco de capturas lo pilló en Portapapeles y Sonido), así que un
+    /// párrafo de dos líneas quedaba con el borde izquierdo en zigzag. Aquí se fija todo
+    /// a mano para que se vea igual en cualquier versión.
+    func sectionFooterStyle() -> some View {
+        font(.caption)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

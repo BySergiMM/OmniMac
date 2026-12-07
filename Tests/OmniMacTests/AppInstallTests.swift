@@ -377,3 +377,61 @@ final class AppInstallTests: XCTestCase {
         XCTAssertEqual(names(in: applications), ["Foo.app"])
     }
 }
+
+/// Cambiar una app abierta y qué se hace con el disco cuando algo falla.
+final class AppInstallRunningAppTests: XCTestCase {
+    private let files = FileManager.default
+    private let reviewed = AppIdentity(signer: .team("ABCDE12345"), digest: "aaaa")
+
+    private func makeApp(at url: URL, bundleID: String, content: String) throws {
+        let contents = url.appending(path: "Contents")
+        try files.createDirectory(at: contents.appending(path: "MacOS"), withIntermediateDirectories: true)
+        try content.write(to: contents.appending(path: "MacOS/Foo"), atomically: true, encoding: .utf8)
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": bundleID],
+                                                       format: .xml, options: 0)
+        try plist.write(to: contents.appending(path: "Info.plist"))
+    }
+
+    func testUnaAppAbiertaNoSeCambia() throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "omnimac-running-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let disk = root.appending(path: "disk"), applications = root.appending(path: "Applications")
+        try makeApp(at: disk.appending(path: "Foo.app"), bundleID: "com.ejemplo.foo", content: "nuevo")
+        try makeApp(at: applications.appending(path: "Foo.app"), bundleID: "com.ejemplo.foo", content: "viejo")
+
+        var trashed: [URL] = []
+        var environment = AppInstall.Environment(
+            identity: { [reviewed] _ in reviewed },
+            trash: { trashed.append($0); return nil },
+            readQuarantine: { _ in nil },
+            writeQuarantine: { _, _ in true })
+        environment.isRunning = { $0 == "com.ejemplo.foo" }
+
+        let result = AppInstall.install(source: disk.appending(path: "Foo.app"), into: applications,
+                                        expecting: reviewed, imageQuarantine: nil, using: environment)
+        XCTAssertEqual(result, .failure(.appRunning("Foo")))
+        XCTAssertTrue(trashed.isEmpty)
+        let left = try String(contentsOf: applications.appending(path: "Foo.app/Contents/MacOS/Foo"), encoding: .utf8)
+        XCTAssertEqual(left, "viejo")
+        // Y no queda la carpeta provisional.
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: applications.path), ["Foo.app"])
+    }
+
+    func testElIdentificadorSeLeeDelInfoPlist() throws {
+        let app = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "omnimac-id-\(UUID().uuidString)/Foo.app")
+        addTeardownBlock { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        try makeApp(at: app, bundleID: "com.ejemplo.foo", content: "x")
+        XCTAssertEqual(AppInstall.bundleIdentifier(of: app), "com.ejemplo.foo")
+        XCTAssertNil(AppInstall.bundleIdentifier(of: app.deletingLastPathComponent().appending(path: "Nada.app")))
+    }
+
+    /// Un disco que ya no es de fiar no se vuelve a abrir: se señala en el Finder.
+    func testQueDiscosSeAbrenTrasUnFallo() {
+        XCTAssertFalse(DiskImageRules.opensImageAfter(.changedSinceReview))
+        XCTAssertFalse(DiskImageRules.opensImageAfter(.notAnApp))
+        XCTAssertFalse(DiskImageRules.opensImageAfter(.appRunning("Foo")))
+        XCTAssertTrue(DiskImageRules.opensImageAfter(.copyFailed("disco lleno")))
+        XCTAssertTrue(DiskImageRules.opensImageAfter(.replaceFailed("permisos")))
+        XCTAssertTrue(DiskImageRules.opensImageAfter(.quarantineNotApplied))
+    }
+}

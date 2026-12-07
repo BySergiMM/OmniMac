@@ -194,10 +194,20 @@ final class HeadphonesWatcher {
         return ids.compactMap { id in
             guard let transport: UInt32 = Self.property(id, kAudioDevicePropertyTransportType),
                   transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE,
-                  let uid: CFString = Self.property(id, kAudioDevicePropertyDeviceUID),
-                  let name: CFString = Self.property(id, kAudioObjectPropertyName) else { return nil }
-            return BluetoothDevice(uid: uid as String, name: name as String)
+                  let uid = Self.string(id, kAudioDevicePropertyDeviceUID),
+                  let name = Self.string(id, kAudioObjectPropertyName) else { return nil }
+            return BluetoothDevice(uid: uid, name: name)
         }
+    }
+
+    /// Las cadenas de CoreAudio llegan ya retenidas (+1): leídas como un `CFString`
+    /// normal se retenían otra vez y se perdían dos por dispositivo a cada cambio.
+    private static func string(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        var value: Unmanaged<CFString>?
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr, let value else { return nil }
+        return value.takeRetainedValue() as String
     }
 
     private static func property<T>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> T? {

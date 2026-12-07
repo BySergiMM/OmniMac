@@ -1,6 +1,35 @@
 import AppKit
 import Carbon.HIToolbox
 
+/// Qué hacer con un ⌘Q pulsado, sin AppKit para poder probarlo.
+enum QuitGuardRules {
+    enum Action: Equatable {
+        /// Llega a la app tal cual.
+        case pass
+        /// No llega a nadie.
+        case swallow
+        /// Empieza a contar el medio segundo.
+        case startHold
+    }
+
+    /// - `awaitingRelease`: ya se cerró una app con esta pulsación y la Q sigue abajo.
+    /// - `appIsGuarded`: la app de delante es de las que se protegen (no el Finder ni
+    ///   OmniMac).
+    ///
+    /// Tras cerrar una app, las repeticiones de la tecla aún pulsada empezaban otra
+    /// espera y, medio segundo después, cerraban también la app que quedaba delante.
+    /// Por eso, hasta soltar la Q, ningún ⌘Q llega a nadie (tampoco al Finder ni a
+    /// OmniMac, que pasan a estar delante), y una repetición nunca empieza una espera:
+    /// hace falta pulsar de nuevo.
+    static func onKeyDown(isAutorepeat: Bool, holding: Bool,
+                          awaitingRelease: Bool, appIsGuarded: Bool) -> Action {
+        if awaitingRelease || holding { return .swallow }
+        if !appIsGuarded { return .pass }
+        if isAutorepeat { return .swallow }
+        return .startHold
+    }
+}
+
 /// Evita cerrar apps por accidente: ⌘Q solo funciona si lo mantienes pulsado medio
 /// segundo. Un toque rápido no hace nada (y te lo dice). No afecta al Finder ni a
 /// OmniMac, ni a ⌘⇧Q (cerrar sesión).
@@ -9,6 +38,8 @@ final class QuitGuard {
     private var source: CFRunLoopSource?
     private var holdWork: DispatchWorkItem?
     private var holding = false
+    /// Ya se mandó el ⌘Q y la Q no se ha soltado (ver `QuitGuardRules`).
+    private var awaitingRelease = false
     private static let holdSeconds = 0.5
     /// Marca de nuestros eventos sintéticos para que el tap los deje pasar.
     private static let magic: Int64 = 0x4F4D_5149  // "OMQI"
@@ -38,6 +69,7 @@ final class QuitGuard {
 
     func stop() {
         cancelHold()
+        awaitingRelease = false
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
         source = nil
@@ -68,22 +100,34 @@ final class QuitGuard {
                   !flags.contains(.maskShift), !flags.contains(.maskControl), !flags.contains(.maskAlternate) else {
                 return Unmanaged.passUnretained(event)
             }
-            guard let front = NSWorkspace.shared.frontmostApplication,
-                  front.bundleIdentifier != "com.apple.finder",
-                  front.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            let front = NSWorkspace.shared.frontmostApplication
+            let guarded = front.map {
+                $0.bundleIdentifier != "com.apple.finder"
+                    && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
+            } ?? false
+            let action = QuitGuardRules.onKeyDown(
+                isAutorepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+                holding: holding, awaitingRelease: awaitingRelease, appIsGuarded: guarded)
+            switch action {
+            case .pass:
                 return Unmanaged.passUnretained(event)
-            }
-            if !holding {
+            case .swallow:
+                return nil // ni las repeticiones ni lo que siga pulsado llegan a la app
+            case .startHold:
+                guard let front else { return Unmanaged.passUnretained(event) }
                 holding = true
                 let name = front.localizedName.map(SystemText.repaired) ?? L("la app", "the app")
                 Toast.show(L("Mantén pulsado ⌘Q para salir de \(name)", "Hold ⌘Q to quit \(name)"), symbol: "hand.raised.fill", duration: Self.holdSeconds + 0.6)
                 let work = DispatchWorkItem { [weak self] in self?.quitAfterHold(front) }
                 holdWork = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdSeconds, execute: work)
+                return nil // el toque no llega a la app
             }
-            return nil // ni el toque ni las repeticiones llegan a la app
         case .keyUp:
-            if isQ && holding { cancelHold() }
+            if isQ {
+                awaitingRelease = false
+                if holding { cancelHold() }
+            }
             return Unmanaged.passUnretained(event)
         case .flagsChanged:
             if holding && !flags.contains(.maskCommand) { cancelHold() }
@@ -103,6 +147,9 @@ final class QuitGuard {
     private func quitAfterHold(_ app: NSRunningApplication) {
         holding = false
         holdWork = nil
+        // Aunque no se llegue a mandar, la Q sigue pulsada: lo que repita no debe
+        // empezar otra espera.
+        awaitingRelease = true
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return }
         let source = CGEventSource(stateID: .combinedSessionState)
         let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_Q), keyDown: true)

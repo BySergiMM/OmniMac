@@ -43,6 +43,69 @@ final class MenuBarPlacementTests: XCTestCase {
                                                 notchRightEdgeGap: nil), 680)
     }
 
+    /// Con un monitor sin notch al lado del portátil, el expansor topado por el notch
+    /// (unos 300 pt) solo corría los iconos hacia el centro del monitor. Sin saber
+    /// dónde acaban los menús, los rellenos cubren la pantalla entera sin que ninguno
+    /// pase del 45 % (o macOS lo descartaría).
+    func testUnMonitorSinNotchLlevaRellenos() {
+        // El caso de Sergi: portátil de 1512 con notch y monitor de 2560.
+        let anchos = MenuBarFeature.fillerWidths(notchlessScreenWidths: [2560], primary: 300,
+                                                 cap: 680, macOS27: true)
+        let grandes = Array(anchos.prefix(4))
+        XCTAssertEqual(grandes, [680, 680, 680, 220])
+        // Siempre los mismos rellenos (grandes y pequeños), midan o no: así no hay que
+        // quitarlos y volver a crearlos.
+        XCTAssertEqual(anchos.count, 4 + MenuBarFeature.trimCount)
+        XCTAssertGreaterThanOrEqual(300 + anchos.reduce(0, +), 2560)
+        XCTAssertTrue(anchos.allSatisfy { $0 < 1512 / 2 })
+        // Nunca más de los previstos, ni con una pantalla absurda.
+        XCTAssertLessThanOrEqual(MenuBarFeature.fillerWidths(notchlessScreenWidths: [100_000], primary: 300,
+                                                             cap: 680, macOS27: true).count,
+                                 MenuBarFeature.maxFillers)
+    }
+
+    /// Sabiendo el hueco hasta los menús, el corte (y con él el «) cae pegado a los
+    /// menús y no en mitad de la barra: los rellenos grandes llenan el hueco y la tira
+    /// de pequeños hace que uno de ellos se pase justo ahí.
+    func testElCorteCaeJuntoALosMenus() {
+        let hueco: CGFloat = 1397   // lo medido: Chrome en el monitor de 2560
+        let gap = MenuBarFeature.itemGap
+        let anchos = MenuBarFeature.fillerWidths(notchlessScreenWidths: [2560], primary: 357,
+                                                 cap: 680, macOS27: true, available: hueco)
+        XCTAssertTrue(anchos.allSatisfy { $0 < 1512 / 2 })
+        // Recorrido de derecha a izquierda: dónde acaba cada icono.
+        var ocupado = 357 + gap
+        var cortes: [CGFloat] = []
+        for ancho in anchos { ocupado += ancho + gap; cortes.append(ocupado) }
+        // El primero que no cabe marca el corte: a menos de un relleno pequeño de los menús.
+        let primeroQueNoCabe = cortes.firstIndex { $0 > hueco }
+        XCTAssertNotNil(primeroQueNoCabe)
+        let ultimoQueCabe = primeroQueNoCabe.map { $0 == 0 ? 357 + gap : cortes[$0 - 1] } ?? 0
+        XCTAssertLessThanOrEqual(hueco - ultimoQueCabe, MenuBarFeature.trimWidth + gap)
+        // Y hay margen de error a los dos lados del hueco.
+        XCTAssertGreaterThan(cortes.last ?? 0, hueco + 2 * (MenuBarFeature.trimWidth + gap))
+    }
+
+    /// Si los menús ya llegan hasta el principal, él mismo se va al desbordamiento y el
+    /// « sale junto a la flecha: los rellenos se quedan mínimos (pero los mismos).
+    func testSiNoHayHuecoLosRellenosSeQuedanMinimos() {
+        let anchos = MenuBarFeature.fillerWidths(notchlessScreenWidths: [1440], primary: 400,
+                                                 cap: 648, macOS27: true, available: 350)
+        XCTAssertEqual(anchos.count, 3 + MenuBarFeature.trimCount)
+        XCTAssertTrue(anchos.allSatisfy { $0 == 1 })
+    }
+
+    /// Sin pantallas sin notch, o antes de macOS 27, no hace falta ninguno.
+    func testSinMonitorSinNotchNoHayRellenos() {
+        XCTAssertEqual(MenuBarFeature.fillerWidths(notchlessScreenWidths: [], primary: 300,
+                                                   cap: 680, macOS27: true), [])
+        XCTAssertEqual(MenuBarFeature.fillerWidths(notchlessScreenWidths: [2560], primary: 10_000,
+                                                   cap: 680, macOS27: false), [])
+        // Una pantalla que ya cubre el principal tampoco necesita relleno.
+        XCTAssertEqual(MenuBarFeature.fillerWidths(notchlessScreenWidths: [600], primary: 680,
+                                                   cap: 680, macOS27: true), [])
+    }
+
     /// Todo en su sitio: no se toca nada.
     func testLoQueYaEstaBienNoSeMueve() {
         let ahora = [flecha: 261.0, app: 243.0, grafica: 225.0]

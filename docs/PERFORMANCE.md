@@ -403,6 +403,32 @@ propósito. **Reposo** con la app recién abierta (`scripts/dev/measure.sh`, 60 
 **0,200 % de CPU, 86 MB de RSS, 37 MB de memoria real, 5 hilos**, lo mismo que la 0.5.6 en las
 mismas condiciones (el volumen propio de Spotify mantiene el mezclador despierto, ver la 0.5.6).
 
+## Medición 0.6.1 (8 de diciembre de 2026, macOS 27, Apple M5)
+
+Con un monitor externo sin notch (2560 pt) además de la pantalla del portátil, y la
+configuración de uso diario: casi todos los módulos encendidos, **el escondedor de la barra
+de menús encendido y plegado** (en macOS 27 pone 12 iconos de relleno para esconder los
+iconos también en el monitor externo, que es lo nuevo de esta versión). Para comparar lo
+comparable, `main` (la 0.6.0 con el arreglo de Ajustes) se compiló y midió el mismo día, en
+el mismo Mac, con las mismas pantallas y los mismos ajustes: cada una recién abierta y siete
+minutos sin tocar nada, con una muestra de `footprint` cada 50 s.
+
+| Escenario | CPU media | Memoria real | Despertares | Hilos |
+|---|---|---|---|---|
+| **0.6.1, reposo** (`measure.sh`, 60 s) | **0,017–0,033 %** | — | 1,0/s (0,7/s tras abrir y cerrar el notch 3 veces) | 4 |
+| 0.6.1, recién abierta, 7 min sin tocar | — | **41–42 MB** | — | — |
+| `main` (0.6.0), recién abierta, 7 min sin tocar | — | 36 MB | — | — |
+
+- **La CPU y los despertares no cambian.**
+- **Unos 5 MB más de memoria con el escondedor plegado y un monitor sin notch.** Casi todo
+  está en las categorías de los iconos de la barra (`CG Image` y `CoreAnimation`, unas 70
+  regiones más que en `main`): son los 12 rellenos, cada uno con su ventanita. Sin monitor
+  externo, o con el escondedor apagado (viene apagado de serie), no se crean. Por eso las
+  cifras públicas, que son las de la configuración de serie, no cambian.
+- `measure.sh` y `wakeups.sh` abren y cierran el notch y Ajustes y dejan la memoria más alta
+  un rato (macOS 27 no devuelve en seguida los bloques liberados): tras ellos salió 47–48 MB,
+  y no se ha tomado como cifra de reposo.
+
 ## Medición 0.6.0 (15 de noviembre de 2026, macOS 27, Apple M5)
 
 Primera medición con la música sonando a los lados del notch, el aviso de volumen y brillo

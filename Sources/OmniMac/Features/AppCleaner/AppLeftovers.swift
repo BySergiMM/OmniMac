@@ -20,6 +20,11 @@ struct Leftover: Identifiable, Equatable {
     /// Fuera de la carpeta del usuario hace falta contraseña de administrador, así
     /// que estos se enseñan pero no se marcan solos.
     let needsAdmin: Bool
+    /// Solo coincide por el nombre visible de la app, no por su identificador. Puede
+    /// ser de otra app que se llame igual (las de Electron se llaman todas
+    /// «Electron»; los canales de Firefox comparten carpeta), así que se enseña
+    /// pero no va marcado.
+    var nameOnly = false
 
     var id: URL { url }
 }
@@ -46,7 +51,12 @@ enum LeftoverMatcher {
     ///     donde las apps guardan cosas con su nombre (Application Support, Logs);
     ///     en el resto sería peligroso, porque una carpeta llamada «Notas» puede ser
     ///     de cualquiera.
-    static func belongs(fileName: String, bundleID: String, appName: String, allowNameMatch: Bool) -> Bool {
+    ///   - otherAppIDs: identificadores de las demás apps instaladas. Hay fabricantes
+    ///     que llaman a otro producto suyo alargando el identificador
+    ///     (`com.google.Chrome` y `com.google.Chrome.canary`): sin esta lista, al
+    ///     desinstalar Chrome se iban a la papelera los datos de Chrome Canary.
+    static func belongs(fileName: String, bundleID: String, appName: String, allowNameMatch: Bool,
+                        otherAppIDs: Set<String> = []) -> Bool {
         guard !isProtected(bundleID: bundleID) else { return false }
 
         var name = fileName
@@ -58,7 +68,12 @@ enum LeftoverMatcher {
 
         // Ayudantes y subpaquetes: com.empresa.app.helper, com.empresa.app-updater…
         for separator in [".", "-", "_"] where name.hasPrefix(bundleID + separator) {
-            return true
+            // …salvo que sea otra app instalada (o algo suyo).
+            let isOtherApp = otherAppIDs.contains { other in
+                other != bundleID && other.hasPrefix(bundleID + separator)
+                    && (name == other || [".", "-", "_"].contains { name.hasPrefix(other + $0) })
+            }
+            return !isOtherApp
         }
 
         // Contenedores de grupo: van con el identificador de equipo delante

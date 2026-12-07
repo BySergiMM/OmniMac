@@ -74,6 +74,8 @@ struct WhatsNewView: View {
     @State private var page = 0
     /// Hacia dónde va la animación (para que al retroceder entre por el otro lado).
     @State private var forward = true
+    /// «Reducir movimiento» en Accesibilidad: sin deslizamientos, solo fundidos.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Portada + una pantalla por novedad.
     private var pageCount: Int { highlights.count + 1 }
@@ -85,7 +87,7 @@ struct WhatsNewView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 36)
 
-            dots
+            pager
                 .padding(.bottom, 18)
 
             Divider()
@@ -123,15 +125,29 @@ struct WhatsNewView: View {
     private var content: some View {
         ZStack {
             if page == 0 {
-                cover.transition(transition)
+                scrollableIfNeeded(cover).transition(transition)
             } else {
-                highlight(highlights[page - 1]).transition(transition)
+                scrollableIfNeeded(highlight(highlights[page - 1])).transition(transition)
             }
         }
     }
 
+    /// La ventana es de tamaño fijo y algunos textos (sobre todo en inglés, que se
+    /// alarga) no caben: con `fixedSize` vertical, el detalle se salía por abajo y se
+    /// cortaba. Si la pantalla cabe, se queda centrada como siempre; si no, se desplaza.
+    private func scrollableIfNeeded<Page: View>(_ page: Page) -> some View {
+        ViewThatFits(in: .vertical) {
+            page
+            ScrollView(.vertical) {
+                page.padding(.vertical, 24)
+            }
+            .scrollIndicators(.automatic)
+        }
+    }
+
     private var transition: AnyTransition {
-        .asymmetric(
+        if reduceMotion { return .opacity }
+        return .asymmetric(
             insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
             removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity))
     }
@@ -182,6 +198,26 @@ struct WhatsNewView: View {
                 .lineSpacing(2)
         }
     }
+
+    /// Con muchas pantallas, una fila de puntos no cabe en 480 de ancho ni se puede
+    /// contar a ojo: entonces se enseña «3 / 20».
+    @ViewBuilder
+    private var pager: some View {
+        if Self.usesCounter(pageCount: pageCount) {
+            Text(Self.counterText(page: page, pageCount: pageCount))
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+        } else {
+            dots
+        }
+    }
+
+    static let maxDots = 12
+
+    static func usesCounter(pageCount: Int) -> Bool { pageCount > maxDots }
+
+    /// `page` empieza en 0; lo que se enseña empieza en 1.
+    static func counterText(page: Int, pageCount: Int) -> String { "\(page + 1) / \(pageCount)" }
 
     private var dots: some View {
         HStack(spacing: 7) {

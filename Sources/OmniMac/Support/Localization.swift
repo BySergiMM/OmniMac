@@ -59,3 +59,9 @@ enum Localization {
 @inline(__always) func L(_ spanish: String, _ english: String) -> String {
     Localization.isSpanish ? spanish : english
 }
+
+/// Un porcentaje como se escribe en cada idioma: «85 %» en español (con espacio duro,
+/// como pide la RAE) y «85%» en inglés. Antes iba con espacio en los dos.
+func percentText(_ value: Int) -> String {
+    L("\(value)\u{00A0}%", "\(value)%")
+}

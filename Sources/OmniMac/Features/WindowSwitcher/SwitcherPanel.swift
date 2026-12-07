@@ -28,6 +28,10 @@ final class SwitcherPanelController {
 
     private let model = SwitcherModel()
     private var panel: NSPanel?
+    /// La pantalla elegida al abrir el selector. Se fija entonces y no en cada
+    /// recolocación: al escribir para filtrar, el panel no debe saltar de pantalla
+    /// porque el ratón se haya movido mientras tanto.
+    private var sessionScreen: NSScreen?
     private var thumbnailTask: Task<Void, Never>?
     /// Solo existen con el selector abierto: un monitor de ratón despierta la app en
     /// cada movimiento (ver `NotchFeature.setHiddenForMenu`).
@@ -61,6 +65,7 @@ final class SwitcherPanelController {
         model.showThumbnails = thumbnails
         model.thumbnails = [:]
         model.hoverGate.reset(at: NSEvent.mouseLocation)
+        sessionScreen = Self.screenUnderTheMouse()
         // Con miniaturas las celdas son más anchas (como AltTab); sin ellas, compactas.
         model.itemSize = thumbnails ? CGSize(width: 210, height: 168) : CGSize(width: 152, height: 132)
 
@@ -205,8 +210,19 @@ final class SwitcherPanelController {
 
     // MARK: - Ventana
 
+    /// La pantalla donde está el ratón, que es donde está mirando quien pulsa ⌘Tab.
+    /// `NSScreen.main` es «la de la ventana con el teclado», y como OmniMac vive en la
+    /// barra de menús casi nunca tiene ninguna: con dos pantallas, el selector salía
+    /// siempre en la principal. Mismo criterio que `CommandBarPanel`.
+    private static func screenUnderTheMouse() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
     private func relayout() {
-        guard let panel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        // La pantalla guardada puede haberse desconectado con el selector abierto.
+        if let chosen = sessionScreen, !NSScreen.screens.contains(chosen) { sessionScreen = nil }
+        guard let panel, let screen = sessionScreen ?? Self.screenUnderTheMouse() else { return }
         let count = max(1, model.windows.count)
         let usableWidth = screen.visibleFrame.width * 0.85 - model.padding * 2 + model.spacing
         let maxColumns = max(1, Int(usableWidth / (model.itemSize.width + model.spacing)))

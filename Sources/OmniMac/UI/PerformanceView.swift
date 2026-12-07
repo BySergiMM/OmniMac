@@ -53,11 +53,14 @@ struct PerformancePage: View {
             } header: {
                 Text(L("Núcleos", "Cores"))
             } footer: {
-                if stats.coreLayout.efficiency > 0 {
-                    Text(L("\(stats.coreLayout.efficiency) de eficiencia · \(stats.coreLayout.performance) de rendimiento",
-                           "\(stats.coreLayout.efficiency) efficiency · \(stats.coreLayout.performance) performance"))
-                        .font(.caption).foregroundStyle(.secondary)
+                Group {
+                    if stats.coreLayout.efficiency > 0 {
+                        Text(L("\(stats.coreLayout.efficiency) de eficiencia · \(stats.coreLayout.performance) de rendimiento",
+                               "\(stats.coreLayout.efficiency) efficiency · \(stats.coreLayout.performance) performance"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
+                .sectionFooterStyle()
             }
 
             Section {
@@ -97,6 +100,7 @@ struct PerformancePage: View {
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
+                .sectionFooterStyle()
             }
 
             // Los grados solo si se pueden leer. El estado térmico va siempre:
@@ -137,6 +141,7 @@ struct PerformancePage: View {
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
+                .sectionFooterStyle()
             }
 
             // Uno a uno, para quien quiera mirarlos.
@@ -168,11 +173,14 @@ struct PerformancePage: View {
                           legend: L("línea continua: lectura · discontinua: escritura",
                                     "solid line: read · dashed: write"))
             } footer: {
-                if stats.diskTotal > 0 {
-                    Text(L("\(String(format: "%.0f", stats.diskFree)) GB libres de \(String(format: "%.0f", stats.diskTotal))",
-                           "\(String(format: "%.0f", stats.diskFree)) GB free of \(String(format: "%.0f", stats.diskTotal))"))
-                        .font(.caption).foregroundStyle(.secondary)
+                Group {
+                    if stats.diskTotal > 0 {
+                        Text(L("\(String(format: "%.0f", stats.diskFree)) GB libres de \(String(format: "%.0f", stats.diskTotal))",
+                               "\(String(format: "%.0f", stats.diskFree)) GB free of \(String(format: "%.0f", stats.diskTotal))"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
+                .sectionFooterStyle()
             }
 
             Section {
@@ -254,6 +262,7 @@ struct PerformancePage: View {
                 Text(L("Se mira cada minuto, y solo lo barato: CPU, memoria, disco, temperatura y batería. Los grados de la batería, solo con el cargador puesto y cada dos minutos. Cada aviso sale una vez y no se repite hasta que la cosa vuelve a estar bien (el de desenchufar, en la siguiente carga). Con todos apagados, ni se mide.",
                        "Checked every minute, and only the cheap things: CPU, memory, disk, temperature and battery. Battery degrees only while plugged in, every two minutes. Each alert fires once and won't repeat until things are back to normal (the unplug one, on the next charge). With all of them off, nothing is measured at all."))
                     .font(.caption).foregroundStyle(.secondary)
+                .sectionFooterStyle()
             }
 
             // Lo que de verdad se pregunta uno cuando el Mac va lento.
@@ -322,7 +331,7 @@ struct BatterySection: View {
                     .foregroundStyle(.secondary)
             }
             SettingRow(title: L("Ahora", "Now"), subtitle: nowDetail) {
-                Text("\(report.percent) %")
+                Text(percentText(report.percent))
                     .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -347,12 +356,13 @@ struct BatterySection: View {
             Text(L("Todo se lee sin permisos. OmniMac no controla la carga: eso exige un ayudante con privilegios de administrador, y en los Mac recientes no hay forma documentada de hacerlo.",
                    "Everything is read without permissions. OmniMac doesn't control charging: that takes a helper with administrator privileges, and recent Macs offer no documented way to do it."))
                 .font(.caption).foregroundStyle(.secondary)
+            .sectionFooterStyle()
         }
     }
 
     /// La cifra de macOS (la misma que en Ajustes); mientras llega, la cuenta en mAh.
     private var capacityText: String {
-        if let value = health?.maximumCapacity { return "\(value) %" }
+        if let value = health?.maximumCapacity { return percentText(value) }
         if let ratio = report.capacityRatio { return String(format: "%.0f %%", min(100, ratio)) }
         return "—"
     }
@@ -422,7 +432,7 @@ struct PercentAlertRow: View {
         SettingRow(title: title, subtitle: subtitle) {
             HStack(spacing: 4) {
                 // El número fuera del Stepper: dentro, el Form lo manda a la otra punta.
-                Text("\(Int(percent)) %")
+                Text(percentText(Int(percent)))
                     .monospacedDigit()
                     .foregroundStyle(isOn ? .primary : .secondary)
                     .frame(width: 44, alignment: .trailing)

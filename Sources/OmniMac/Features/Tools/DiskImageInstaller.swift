@@ -59,6 +59,19 @@ enum DiskImageRules {
     static func destination(canWriteToApplications: Bool, home: String) -> String {
         canWriteToApplications ? "/Applications" : home + "/Applications"
     }
+
+    /// Tras un fallo al instalar, ¿se abre el disco como habría hecho la persona?
+    ///
+    /// No cuando lo que falló es que el disco ya no es de fiar (cambió desde que se
+    /// revisó, o la «app» es un enlace): abrirlo montaría y enseñaría justo lo que se
+    /// acaba de rechazar, a un doble clic de ejecutarlo. Tampoco con la app abierta,
+    /// que no tiene nada que ver con el disco. Entonces se señala en el Finder y ya.
+    static func opensImageAfter(_ failure: AppInstall.Failure) -> Bool {
+        switch failure {
+        case .changedSinceReview, .notAnApp, .appRunning: return false
+        case .copyFailed, .quarantineNotApplied, .replaceFailed: return true
+        }
+    }
 }
 
 /// Lo que se ve al montar el disco: lo que se le enseña al usuario antes de copiar nada.
@@ -243,10 +256,15 @@ final class DiskImageInstaller {
                     Notifier.post(title: L("\(app) instalada", "\(app) installed"),
                                   body: L("El .dmg está en la papelera.", "The .dmg is in the Trash."),
                                   identifier: "dmg.\(name)")
-                case .failure(let reason):
+                case .failure(let reason, let openImage):
                     Toast.show(reason, symbol: "exclamationmark.triangle.fill")
-                    // Si no se pudo, se abre como habrías hecho tú.
-                    NSWorkspace.shared.open(image)
+                    if openImage {
+                        // Si no se pudo, se abre como habrías hecho tú.
+                        NSWorkspace.shared.open(image)
+                    } else {
+                        // Un disco del que no fiarse no se monta: se señala y decides tú.
+                        NSWorkspace.shared.activateFileViewerSelecting([image])
+                    }
                 }
             }
         }
@@ -261,7 +279,8 @@ final class DiskImageInstaller {
 
     private enum InstallResult {
         case success(String)
-        case failure(String)
+        /// El texto del aviso y si se abre el disco después (ver `opensImageAfter`).
+        case failure(String, openImage: Bool)
     }
 
     /// Monta el disco, mira qué app trae y quién la firmó (y quién firmó la que ya hay), y lo
@@ -297,7 +316,8 @@ final class DiskImageInstaller {
             // que se revisó y ahora. Solo se instala lo que se le enseñó al usuario.
             guard appInside(mount) == reviewed.appName else {
                 return .failure(L("El disco ha cambiado desde que se revisó: no se instala nada.",
-                                  "The image changed after it was checked: nothing was installed."))
+                                  "The image changed after it was checked: nothing was installed."),
+                                openImage: false)
             }
             let folder = URL(fileURLWithPath: reviewed.folder)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -310,11 +330,11 @@ final class DiskImageInstaller {
             case .success:
                 return .success(reviewed.displayName)
             case .failure(let failure):
-                return .failure(text(for: failure))
+                return .failure(text(for: failure), openImage: DiskImageRules.opensImageAfter(failure))
             }
         }
         guard let result = outcome else {
-            return .failure(L("No se pudo abrir el disco.", "Couldn't open the image."))
+            return .failure(L("No se pudo abrir el disco.", "Couldn't open the image."), openImage: true)
         }
         // El .dmg a la papelera, nunca borrado. Solo si se instaló.
         if case .success = result {
@@ -338,6 +358,9 @@ final class DiskImageInstaller {
                      "Couldn't keep the “downloaded from the Internet” mark: nothing was installed.")
         case .replaceFailed(let why):
             return L("No se pudo colocar la app: \(why)", "Couldn't put the app in place: \(why)")
+        case .appRunning(let app):
+            return L("\(app) está abierta: ciérrala y vuelve a abrir el .dmg. No se ha cambiado nada.",
+                     "\(app) is running: quit it and open the .dmg again. Nothing was changed.")
         }
     }
 
@@ -372,21 +395,44 @@ final class DiskImageInstaller {
 
         // `-nobrowse` para que no salga en el Finder, y sin autoabrir nada.
         guard run("/usr/bin/hdiutil", ["attach", image.path, "-nobrowse", "-readonly",
-                                       "-mountpoint", mount.path, "-quiet"]) == 0 else {
+                                       "-mountpoint", mount.path, "-quiet"], timeout: 120) == 0 else {
+            // Si se cortó por tiempo, el disco pudo llegar a montarse igual: se expulsa
+            // por si acaso (sin nada montado, hdiutil solo falla y ya).
+            _ = run("/usr/bin/hdiutil", ["detach", mount.path, "-quiet", "-force"], timeout: 60)
             return nil
         }
-        defer { _ = run("/usr/bin/hdiutil", ["detach", mount.path, "-quiet", "-force"]) }
+        defer { _ = run("/usr/bin/hdiutil", ["detach", mount.path, "-quiet", "-force"], timeout: 60) }
         return body(mount)
     }
 
-    nonisolated private static func run(_ path: String, _ arguments: [String]) -> Int32 {
+    /// Ejecuta y espera como mucho `timeout` segundos.
+    ///
+    /// `hdiutil` puede quedarse colgado para siempre (un disco con licencia que espera
+    /// un «sí», uno cifrado que pide contraseña, un disco de red que no responde), y
+    /// con él `busy` no volvía nunca a `false`: el instalador dejaba de mirar Descargas
+    /// hasta reiniciar la app. Pasado el plazo se corta y cuenta como fallo.
+    nonisolated private static func run(_ path: String, _ arguments: [String],
+                                        timeout: TimeInterval) -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
+        // Sin entrada: lo que pregunte por la terminal recibe un fin de archivo y no
+        // se queda esperando una respuesta que nadie va a dar.
+        process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
         do { try process.run() } catch { return -1 }
-        process.waitUntilExit()
+        guard finished.wait(timeout: .now() + timeout) == .success else {
+            process.terminate()
+            // Si ni con SIGTERM se va, a la fuerza: aquí no se puede esperar más.
+            if finished.wait(timeout: .now() + 5) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                _ = finished.wait(timeout: .now() + 5)
+            }
+            return -1
+        }
         return process.terminationStatus
     }
 }

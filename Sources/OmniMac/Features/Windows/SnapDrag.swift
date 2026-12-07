@@ -53,9 +53,26 @@ final class SnapDragMonitor {
         }
     }
 
+    /// ¿Es un arrastre de la ventana entera? Lo es si la ventana se ha desplazado lo
+    /// mismo que el ratón (`windowDelta` ya con la y hacia arriba, como `mouseDelta`)
+    /// **y** conserva su tamaño.
+    ///
+    /// Lo segundo hace falta porque al redimensionar desde el borde izquierdo o el de
+    /// arriba el origen de la ventana también sigue al ratón: sin mirar el tamaño, eso
+    /// pasaba por un arrastre y, al soltar junto al borde de la pantalla, la ventana
+    /// se colocaba en media pantalla o se maximizaba. Si no se pudo leer el tamaño,
+    /// solo se mira el desplazamiento, como antes.
+    static func isWindowMove(mouseDelta: CGVector, windowDelta: CGVector,
+                             startSize: CGSize?, currentSize: CGSize?) -> Bool {
+        guard abs(windowDelta.dx - mouseDelta.dx) < 8, abs(windowDelta.dy - mouseDelta.dy) < 8 else { return false }
+        guard let startSize, let currentSize else { return true }
+        return abs(currentSize.width - startSize.width) <= 2 && abs(currentSize.height - startSize.height) <= 2
+    }
+
     private struct Drag {
         let window: AXUIElement
         let startWindowPosition: CGPoint   // coordenadas de Accesibilidad (y hacia abajo)
+        let startWindowSize: CGSize?
         let startMouse: CGPoint            // coordenadas de Cocoa (y hacia arriba)
         var confirmed = false
         var lastCheck: TimeInterval
@@ -111,7 +128,9 @@ final class SnapDragMonitor {
                 ignoringCurrentDrag = true
                 return
             }
-            drag = Drag(window: window, startWindowPosition: position, startMouse: mouse, lastCheck: now)
+            drag = Drag(window: window, startWindowPosition: position,
+                        startWindowSize: AX.size(window, kAXSizeAttribute as String),
+                        startMouse: mouse, lastCheck: now)
             return
         }
 
@@ -130,7 +149,9 @@ final class SnapDragMonitor {
             let position = AX.point(d.window, kAXPositionAttribute as String) ?? d.startWindowPosition
             let wdx = position.x - d.startWindowPosition.x
             let wdy = -(position.y - d.startWindowPosition.y)
-            if abs(wdx - dx) < 8 && abs(wdy - dy) < 8 {
+            let size = d.startWindowSize == nil ? nil : AX.size(d.window, kAXSizeAttribute as String)
+            if Self.isWindowMove(mouseDelta: CGVector(dx: dx, dy: dy), windowDelta: CGVector(dx: wdx, dy: wdy),
+                                 startSize: d.startWindowSize, currentSize: size) {
                 d.confirmed = true
             } else if moved > 80 {
                 drag = nil

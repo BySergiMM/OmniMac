@@ -29,6 +29,50 @@ struct WindowLayout: Codable, Identifiable {
         guard let hotKey, (1...9).contains(hotKey) else { return nil }
         return ShortcutStore.shared.shortcut(for: WindowLayoutStore.shortcuts[hotKey - 1])?.display
     }
+
+    /// Mete un marco guardado dentro de una pantalla que exista ahora.
+    ///
+    /// Los marcos se guardan en coordenadas globales: si desde entonces se quitó o se
+    /// movió una pantalla, la ventana podía acabar donde no hay pantalla, sin forma de
+    /// alcanzarla con el ratón. Se elige la pantalla con la que más se solapa el marco
+    /// (o, si no toca ninguna, la más cercana), se encoge si no cabe y se desplaza lo
+    /// justo para que quede dentro de su zona útil. Una ventana cuya barra de título se
+    /// puede agarrar no se toca.
+    ///
+    /// Todo en coordenadas de Cocoa (origen abajo-izquierda), igual que `Entry.frame` y
+    /// que `NSScreen.visibleFrame`: no hay que convertir nada.
+    /// Lo mínimo que tiene que verse de la barra de título para poder cogerla y moverla.
+    static let reachable: CGFloat = 40
+
+    static func clamp(_ frame: CGRect, into visibleFrames: [CGRect]) -> CGRect {
+        guard !visibleFrames.isEmpty else { return frame }
+        func overlap(_ v: CGRect) -> CGFloat {
+            let i = v.intersection(frame)
+            return i.isNull ? 0 : i.width * i.height
+        }
+        func distance(_ v: CGRect) -> CGFloat {
+            let dx = max(v.minX - frame.maxX, frame.minX - v.maxX, 0)
+            let dy = max(v.minY - frame.maxY, frame.minY - v.maxY, 0)
+            return hypot(dx, dy)
+        }
+        // Si la barra de título se puede agarrar en alguna pantalla, la ventana se deja
+        // tal cual: puede estar repartida entre dos monitores o con el borde de abajo
+        // detrás del Dock a propósito, y restaurar es ponerla donde estaba. Solo se
+        // mueve la que no hay forma de coger: fuera de toda pantalla o con la barra de
+        // título debajo de la barra de menús.
+        let titleBar = CGRect(x: frame.minX, y: frame.maxY - 28, width: frame.width, height: 28)
+        if visibleFrames.contains(where: {
+            let i = $0.intersection(titleBar)
+            return !i.isNull && i.width >= reachable && i.height >= 20
+        }) { return frame }
+        let best = visibleFrames.max { overlap($0) < overlap($1) }!
+        let target = overlap(best) > 0 ? best : visibleFrames.min { distance($0) < distance($1) }!
+        let width = min(frame.width, target.width)
+        let height = min(frame.height, target.height)
+        let x = min(max(frame.minX, target.minX), target.maxX - width)
+        let y = min(max(frame.minY, target.minY), target.maxY - height)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
 }
 
 /// Disposiciones de ventanas: guarda dónde está cada ventana y las vuelve a colocar
@@ -282,7 +326,7 @@ final class WindowLayoutStore: ObservableObject {
         if AX.bool(window, kAXMinimizedAttribute as String) {
             AX.set(window, kAXMinimizedAttribute as String, to: kCFBooleanFalse)
         }
-        AX.setFrame(window, cocoaRect: entry.frame)
+        AX.setFrame(window, cocoaRect: WindowLayout.clamp(entry.frame, into: NSScreen.screens.map(\.visibleFrame)))
     }
 
     private func capture() -> [WindowLayout.Entry] {

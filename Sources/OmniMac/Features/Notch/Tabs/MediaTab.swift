@@ -262,7 +262,8 @@ struct PlayerPicker: View {
                 }
                 Text(L("La podrás cambiar cuando quieras en Ajustes › Notch", "You can change it any time in Settings › Notch"))
                     .font(.system(size: 9.5))
-                    .foregroundStyle(.white.opacity(0.35))
+                    // 0,35 daba un 3:1 sobre negro, por debajo de lo legible a este tamaño.
+                    .foregroundStyle(.white.opacity(0.6))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

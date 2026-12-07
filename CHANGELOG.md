@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.6.1 — sin publicar
+
+**Arreglado**
+- Barra de menús: con un monitor externo sin notch, los iconos escondidos salían en medio de la barra y el « de macOS se quedaba a mitad, lejos de los menús. Ahora el hueco se mide en cada pantalla y los iconos de sobra se esconden junto a los menús de la app. También aguanta un cambio de escalado de la pantalla.
+- Tapa cerrada: si OmniMac se cerraba de golpe con el modo activo, el Mac se quedaba sin poder dormir hasta reiniciar. Ahora un pequeño vigilante devuelve el reposo normal en cuanto la app desaparece.
+- Notch: el temporizador y el pomodoro sobreviven a un reinicio de la app, y la bandeja de archivos ya no se vacía al conectar o quitar una pantalla. Con una app a pantalla completa en otro monitor, el notch ya no se esconde en la pantalla del portátil.
+- Portapapeles: el historial se guarda sin frenar la app, y lo que copias de un gestor de contraseñas sigue fuera del historial aunque luego lo edites.
+- Limpiador de apps: ya no propone tirar archivos de otra app instalada con un nombre parecido, ni deja tirar una app que está abierta. Lo que solo coincide por el nombre sale sin marcar.
+- ⌘Tab: si se perdía el soltar de la tecla, el selector podía quedarse abierto. Ahora se cierra solo y sale en la pantalla donde tienes el ratón.
+- Ventanas y sonido: arrastrar una ventana ya no la toma por un cambio de tamaño, una disposición que dejaba una ventana donde ya no hay pantalla la trae a una que sí está, y el mezclador no se lista a sí mismo como salida.
+- Instalador de .dmg: si la imagen parece sospechosa, la enseña en el Finder en vez de abrirla, y no se queda colgado esperando a un disco que no responde.
+- Ajustes y Novedades: caben en pantallas pequeñas (desde 1024×640), y las Novedades respetan «Reducir movimiento». En macOS 27, el buscador de comandos se salía de la lista de módulos en Inicio, las notas bajo cada sección salían grandes y alineadas a la derecha, y en la ventana pequeña los botones de Mantener despierto se cortaban. Ya no.
+
 ## 0.6.0 — 2026-11-15
 
 **Nuevo**

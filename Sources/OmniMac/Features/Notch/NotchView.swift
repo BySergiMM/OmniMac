@@ -217,7 +217,7 @@ struct NotchView: View {
                 LevelBar(value: level)
                     .frame(width: PeekLayout.levelBarWidth, height: 5)
                 if showPercent {
-                    Text("\(Int((level * 100).rounded())) %")
+                    Text(percentText(Int((level * 100).rounded())))
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.75))
                         .frame(width: 34, alignment: .trailing)
@@ -225,7 +225,7 @@ struct NotchView: View {
             }
             .accessibilityElement()
             .accessibilityLabel(peek.title)
-            .accessibilityValue("\(Int((level * 100).rounded())) %")
+            .accessibilityValue(percentText(Int((level * 100).rounded())))
         } else {
             HStack(spacing: 6) {
                 Text(peek.title)

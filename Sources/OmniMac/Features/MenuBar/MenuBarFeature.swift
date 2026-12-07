@@ -55,6 +55,81 @@ final class MenuBarFeature: BaseFeature {
     /// se quede justo en el filo.
     private static let notchTuck: CGFloat = 12
 
+    /// Anchos de los expansores de relleno que van a la izquierda del principal.
+    ///
+    /// Todas las pantallas comparten el ancho de cada icono, y el principal queda topado
+    /// por el notch (unos 300 puntos) o por el 45 % de la pantalla más estrecha. En una
+    /// pantalla sin notch eso no basta: en un monitor de 2560 puntos los iconos
+    /// «escondidos» solo se corrían hacia el centro y seguían a la vista. Ningún icono
+    /// puede pasar del 45 % sin que macOS lo descarte, así que se suman varios: entre
+    /// todos cubren el ancho entero de la pantalla sin notch más ancha y empujan los
+    /// iconos al desbordamiento («). En la pantalla con notch los rellenos caen bajo el
+    /// notch, al desbordamiento, junto con los iconos que esconden.
+    ///
+    /// Vacío fuera de macOS 27 (allí basta un expansor enorme) y cuando todas las
+    /// pantallas tienen notch (allí basta con llegar al notch).
+    ///
+    /// **Dónde sale el «.** macOS coloca los iconos de derecha a izquierda y, en
+    /// cuanto uno no cabe antes de los menús de la app, lo manda con todos los de su
+    /// izquierda al desbordamiento y pone el « en ese corte. Si los rellenos se pasan
+    /// de largo, el corte cae donde acaba el último que sí cupo, que puede ser en
+    /// mitad de la barra (y quedaba feísimo). Por eso, cuando se sabe cuánto sitio hay
+    /// entre la flecha y los menús (`available`), los rellenos grandes ocupan ese
+    /// hueco casi entero y una tira de rellenos pequeños (`trimCount` de `trimWidth`)
+    /// absorbe el error de medida: el corte, y con él el «, cae pegado a los menús,
+    /// como cuando la barra va llena de verdad. Sin esa medida se cubre la pantalla
+    /// entera y el « sale donde caiga.
+    static func fillerWidths(notchlessScreenWidths: [CGFloat], primary: CGFloat,
+                             cap: CGFloat, macOS27: Bool,
+                             available: CGFloat? = nil, gap: CGFloat = itemGap) -> [CGFloat] {
+        guard macOS27, let widest = notchlessScreenWidths.max(), cap > 0 else { return [] }
+        // Cuántos grandes caben en la pantalla más ancha; fijo para una configuración
+        // de pantallas, para no rehacer iconos cada vez que se cambia de app.
+        let bigCount = min(maxBigFillers, Int((widest / cap).rounded(.up)))
+
+        // Siempre los mismos rellenos para una configuración de pantallas (grandes más
+        // pequeños): si cambia cuántos hay, hay que quitarlos y crearlos de nuevo, la
+        // barra parpadea y macOS aprovecha para reescribir posiciones de iconos.
+        let trims = Array(repeating: trimWidth, count: trimCount)
+        guard let available else {
+            // El principal ya cubre la pantalla entera: nada que rellenar.
+            guard widest > primary else { return [] }
+            var remaining = widest - primary
+            var widths: [CGFloat] = []
+            while widths.count < bigCount {
+                let width = max(1, min(cap, remaining))
+                widths.append(width)
+                remaining -= width
+            }
+            return widths + trims
+        }
+
+        // El principal ya llega a los menús: él mismo se va al desbordamiento y el «
+        // sale junto a la flecha. Los rellenos se quedan mínimos (se van con él).
+        let used = primary + gap
+        guard available > used else { return Array(repeating: 1, count: bigCount + trimCount) }
+        let trim = CGFloat(trimCount) * (trimWidth + gap)
+        let bigSpan = available - trim / 2 - used
+        let each = min(cap, max(1, (bigSpan / CGFloat(bigCount) - gap).rounded(.down)))
+        return Array(repeating: each, count: bigCount) + trims
+    }
+
+    /// Tope de rellenos grandes: con el 45 % de una pantalla de 1 280 puntos, seis
+    /// cubren de sobra un monitor de 5K a resolución nativa.
+    static let maxBigFillers = 6
+    /// Rellenos pequeños del final, para que el corte caiga a pocos puntos de los
+    /// menús aunque la medida tenga algo de error.
+    static let trimCount = 6
+    static let trimWidth: CGFloat = 16
+    /// Lo que ocupa de más cada icono de la barra además de su ancho, medido en macOS
+    /// 27: su ventana lleva 8 puntos de margen a cada lado y entre ventana y ventana
+    /// quedan otros 8. Con 8 a secas el error se acumulaba relleno a relleno (unos 70
+    /// puntos con cinco) y el último grande no cabía: el « saltaba a media barra.
+    static let itemGap: CGFloat = 24
+    /// Espacio entre las ventanas de dos iconos vecinos.
+    static let windowSpacing: CGFloat = 8
+    static var maxFillers: Int { maxBigFillers + trimCount }
+
     private static var isMacOS27: Bool {
         ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
     }
@@ -74,14 +149,28 @@ final class MenuBarFeature: BaseFeature {
     private func notchRightEdgeGap() -> CGFloat? {
         guard Self.isMacOS27 else { return nil }
         var gaps: [CGFloat] = []
-        if let window = expander?.button?.window, let screen = window.screen,
-           let right = screen.auxiliaryTopRightArea {
-            // Filo derecho del notch = borde derecho de la pantalla menos la zona de estado.
-            gaps.append(window.frame.maxX - (screen.frame.maxX - right.width))
+        // Se mide desde la flecha y no desde el propio expansor: el borde derecho del
+        // expansor es el izquierdo de la flecha (menos el hueco entre iconos), y la
+        // flecha nunca se esconde. El expansor, en cuanto se pasaba de ancho (al
+        // arrancar, o al cambiar el escalado de la pantalla), cruzaba el notch y su
+        // ventana dejaba de dar una posición válida: el tope caía a toda la zona de
+        // la derecha (677 pt en vez de 272) y ya no salía de ahí hasta encogerlo.
+        //
+        // La ventana de la flecha que ve OmniMac puede ser la copia de cualquier
+        // pantalla (tras cambiar el escalado suele ser la del monitor, sin notch), pero
+        // la flecha queda a la misma distancia del borde derecho en todas: con esa
+        // distancia se calcula el hueco en cada pantalla con notch.
+        let notchAreas = NSScreen.screens.compactMap(\.auxiliaryTopRightArea)
+        if let window = separator?.button?.window, let screen = window.screen {
+            let fromRight = screen.frame.maxX - window.frame.minX
+            if fromRight > 0, fromRight < screen.frame.width {
+                for right in notchAreas {
+                    gaps.append(right.width - fromRight - Self.windowSpacing)
+                }
+            }
         }
-        for screen in NSScreen.screens {
-            if let right = screen.auxiliaryTopRightArea { gaps.append(right.width) }
-        }
+        // Sin poder medir la flecha, como mucho toda la zona a la derecha del notch.
+        if gaps.isEmpty { gaps = notchAreas.map(\.width) }
         return gaps.filter { $0 > 0 }.min()
     }
     /// Ancho de la barrita que marca el límite cuando los iconos están a la vista.
@@ -251,10 +340,24 @@ final class MenuBarFeature: BaseFeature {
 
     private var separator: NSStatusItem?
     private var expander: NSStatusItem?
+    /// Expansores de relleno para las pantallas sin notch (ver `fillerWidths`). Solo
+    /// existen mientras los iconos están escondidos.
+    private var fillers: [NSStatusItem] = []
+    /// Reintentos de medir el hueco hasta los menús tras crear los iconos.
+    private var measureRetries = 0
+    /// Reajuste pendiente tras un cambio de app (se agrupan los seguidos).
+    private var pendingSync: DispatchWorkItem?
+    /// Pausa el seguimiento del ratón del notch mientras el menú del escondedor está
+    /// abierto (ver la trampa de los menús a tirones en CLAUDE.md).
+    private let menuPauser = NotchTrackingPauser()
+
+    static func fillerName(_ index: Int) -> String { "com.seergiii.omnimac.menubar.filler\(index)" }
     private var autoHideWork: DispatchWorkItem?
     /// En macOS 27 el ancho del expansor depende de las pantallas: al enchufar o
     /// quitar un monitor hay que volver a calcularlo.
     private var screensObserver: NSObjectProtocol?
+    /// Cambios de app y de escritorio, que mueven el final de los menús.
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     init() {
         let defaults = UserDefaults.standard
@@ -298,16 +401,59 @@ final class MenuBarFeature: BaseFeature {
         screensObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            guard let self, self.collapsed else { return }
-            self.expander?.length = self.pushWidthNow()
+            // Al cambiar el escalado o enchufar un monitor, macOS tarda un poco en
+            // recolocar la barra: medir en el acto daba el tope equivocado.
+            self?.remeasureAfterLayout()
+        }
+        // Cada app tiene sus menús, más largos o más cortos: al cambiar de app (o de
+        // escritorio) el hueco hasta los menús cambia y los rellenos se reajustan.
+        // Con un respiro, que la barra tarda un instante en enseñar los menús nuevos.
+        // Solo en macOS 27, que es donde hay rellenos: antes cada cambio de app costaba
+        // consultas de accesibilidad para nada. Y agrupado: con ⌘Tab en ráfaga solo
+        // cuenta el último cambio.
+        let center = NSWorkspace.shared.notificationCenter
+        workspaceObservers = !Self.isMacOS27 ? [] : [NSWorkspace.didActivateApplicationNotification,
+                                                     NSWorkspace.activeSpaceDidChangeNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.collapsed,
+                      NSScreen.screens.contains(where: { $0.auxiliaryTopRightArea == nil }) else { return }
+                self.pendingSync?.cancel()
+                let work = DispatchWorkItem { [weak self] in self?.syncFillers() }
+                self.pendingSync = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+            }
         }
         apply()
+        // Al crear los iconos la barra aún no los ha colocado y no se sabe a qué
+        // distancia queda el notch: el tope sale de toda la zona a su derecha (677 pt
+        // en vez de 272) y el expansor lo cruza, con lo que macOS pierde el « hasta
+        // el primer clic. En cuanto están colocados se vuelve a medir.
+        remeasureAfterLayout()
+    }
+
+    /// Vuelve a medir el expansor y los rellenos cuando la barra ya se ha recolocado
+    /// (al arrancar y al cambiar las pantallas). Varias veces, porque macOS no avisa
+    /// de cuándo ha terminado.
+    private func remeasureAfterLayout() {
+        for delay in [0.3, 1.0, 2.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.collapsed, let expander = self.expander else { return }
+                let width = self.pushWidthNow()
+                if expander.length != width { expander.length = width }
+                // Los rellenos se miden a partir del expansor y de las pantallas.
+                self.syncFillers()
+            }
+        }
     }
 
     override func stop() {
         HotKeyCenter.shared.unbind(Self.shortcut)
         if let screensObserver { NotificationCenter.default.removeObserver(screensObserver) }
         screensObserver = nil
+        workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        workspaceObservers = []
+        pendingSync?.cancel()
+        pendingSync = nil
         autoHideWork?.cancel()
         autoHideWork = nil
         // Al quitar un NSStatusItem, AppKit **borra** su posición guardada. Sin
@@ -315,6 +461,7 @@ final class MenuBarFeature: BaseFeature {
         // hacía que los iconos pegaran un salto al pulsar la flecha, y de paso se
         // perdía el límite que el usuario había colocado a mano.
         let guardadas = Self.savedPositions(of: Self.arrangement.prefix(2).map(\.name))
+        removeFillers()
         if let separator { NSStatusBar.system.removeStatusItem(separator) }
         if let expander { NSStatusBar.system.removeStatusItem(expander) }
         Self.restore(guardadas)
@@ -388,6 +535,7 @@ final class MenuBarFeature: BaseFeature {
                               action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
+        menu.delegate = menuPauser
         separator?.menu = menu
         separator?.button?.performClick(nil)
         separator?.menu = nil
@@ -400,6 +548,7 @@ final class MenuBarFeature: BaseFeature {
     /// Lleva el estado a los iconos de la barra.
     private func apply() {
         expander?.length = collapsed ? pushWidthNow() : Self.dividerWidth
+        syncFillers()
         // En macOS 27 el expansor plegado sigue en pantalla (mide menos de media
         // barra), y la barrita saldría dibujada en mitad de la nada: se esconde.
         expander?.button?.image = (collapsed && Self.isMacOS27) ? nil : Self.dividerImage()
@@ -411,6 +560,160 @@ final class MenuBarFeature: BaseFeature {
         image?.isTemplate = true
         separator?.button?.image = image
         scheduleAutoHide()
+    }
+
+    /// Pone (o quita) los rellenos que hacen falta ahora mismo.
+    ///
+    /// Con los iconos a la vista no hay ninguno: un icono de ancho cero sigue dejando
+    /// su hueco entre vecinos. Al esconder se crean justo a la izquierda de la línea,
+    /// que es donde tienen que empujar; AppKit lee la posición al crear el icono, así
+    /// que se fija antes, una pizca a la izquierda de la línea para no colarse entre
+    /// ella y los iconos de nadie.
+    private func syncFillers() {
+        guard Self.isMacOS27 else { removeFillers(); return }
+        guard collapsed, let expander, let line = Self.savedPositions(of: [Self.arrangement[0].name]).values.first else {
+            removeFillers()
+            return
+        }
+        let notchless = NSScreen.screens.filter { $0.auxiliaryTopRightArea == nil }
+        let widest = notchless.max { $0.frame.width < $1.frame.width }
+        let available = widest.flatMap { spaceBeforeMenus(on: $0) }
+        let widths = Self.fillerWidths(notchlessScreenWidths: notchless.map { $0.frame.width },
+                                       primary: expander.length,
+                                       cap: Self.pushWidth(screenWidths: NSScreen.screens.map { $0.frame.width },
+                                                           macOS27: Self.isMacOS27),
+                                       macOS27: Self.isMacOS27,
+                                       available: available, gap: measuredItemGap())
+        // Justo al crear los iconos (al arrancar) la flecha aún no tiene sitio en la
+        // barra y no se puede medir. Se espera a la medida en vez de poner antes la
+        // cobertura completa: cambiar los rellenos medio segundo después dejaba la
+        // barra del portátil sin su «. Solo si no hay forma de medir (sin permiso de
+        // Accesibilidad) se usa la cobertura completa.
+        if widest != nil, available == nil, measureRetries < 4 {
+            measureRetries += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.syncFillers() }
+            // Ya hay rellenos puestos con una medida buena: mejor dejarlos que
+            // cambiarlos por la cobertura completa y que el « pegue un salto.
+            return
+        } else if available != nil {
+            measureRetries = 0
+        }
+        // Sin medida no se tocan unos rellenos que ya están puestos: la cobertura
+        // completa solo vale para el primer momento, cuando aún no hay nada.
+        if available == nil, !fillers.isEmpty, widths.count == fillers.count { return }
+        if widths.count != fillers.count {
+            removeFillers()
+            for index in widths.indices {
+                let name = Self.fillerName(index)
+                // Muy pegados a la línea (centésimas) para que ningún icono ajeno se
+                // cuele entre ellos: macOS los ordena por este número.
+                UserDefaults.standard.set(line + 0.01 * Double(index + 1), forKey: Self.positionKey(name))
+                let item = NSStatusBar.system.statusItem(withLength: widths[index])
+                item.autosaveName = name
+                item.button?.isEnabled = false
+                fillers.append(item)
+            }
+        }
+        for (item, width) in zip(fillers, widths) { item.length = width }
+    }
+
+    /// Lo que ocupa cada icono además de su ancho, medido en la barra de verdad: margen
+    /// de la ventana de la flecha más la separación hasta la de la línea. Si no se
+    /// puede medir (la línea está bajo el notch, por ejemplo), el valor de macOS 27.
+    private func measuredItemGap() -> CGFloat {
+        guard let separator, let sepWindow = separator.button?.window,
+              let lineWindow = expander?.button?.window,
+              sepWindow.screen != nil, sepWindow.screen == lineWindow.screen else { return Self.itemGap }
+        let padding = sepWindow.frame.width - separator.length
+        let spacing = sepWindow.frame.minX - lineWindow.frame.maxX
+        let gap = padding + spacing
+        return (8...48).contains(gap) ? gap : Self.itemGap
+    }
+
+    /// Sitio libre entre el borde izquierdo de la flecha y el final de los menús de la
+    /// app que se ve en esa pantalla. `nil` si no se puede medir (sin permiso de
+    /// Accesibilidad, por ejemplo): entonces los rellenos cubren la pantalla entera.
+    ///
+    /// La flecha queda a la misma distancia del borde derecho en todas las pantallas
+    /// (los iconos de la derecha son los mismos en todas), así que basta medirla en
+    /// la suya. Los menús se leen por accesibilidad: la barra de cada app da sus
+    /// títulos en coordenadas globales, en la pantalla donde se ven.
+    private func spaceBeforeMenus(on screen: NSScreen) -> CGFloat? {
+        guard let window = separator?.button?.window, let own = window.screen,
+              let menusEnd = Self.appMenusEnd(on: screen) else { return nil }
+        let fromRight = own.frame.maxX - window.frame.minX
+        guard fromRight > 0, fromRight < own.frame.width else { return nil }
+        return (screen.frame.maxX - fromRight) - menusEnd
+    }
+
+    /// Borde derecho (en coordenadas globales) del último menú de la app que se ve en
+    /// la barra de esa pantalla.
+    ///
+    /// En macOS 27 cada pantalla enseña los menús de su propia app: la del frente en
+    /// la pantalla activa y, en las demás, la dueña de la ventana de más arriba. Se
+    /// prueba con esas candidatas y vale la que tenga el menú de Apple en esa pantalla.
+    private static func appMenusEnd(on screen: NSScreen) -> CGFloat? {
+        guard AXIsProcessTrusted() else { return nil }
+        // A OmniMac no se le pregunta: una consulta de accesibilidad a uno mismo desde
+        // el hilo principal no se puede contestar y se queda esperando hasta que vence.
+        let own = NSRunningApplication.current.processIdentifier
+        var pids: [pid_t] = []
+        if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, front != own { pids.append(front) }
+        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+        // Rectángulo de la pantalla en coordenadas de ventana (origen arriba a la izquierda).
+        let top = CGRect(x: screen.frame.minX, y: mainHeight - screen.frame.maxY,
+                         width: screen.frame.width, height: screen.frame.height)
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        for info in windows where (info[kCGWindowLayer as String] as? Int) == 0 {
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != own, !pids.contains(pid),
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds),
+                  top.contains(CGPoint(x: rect.midX, y: rect.midY)) else { continue }
+            pids.append(pid)
+            if pids.count >= 4 { break }
+        }
+        for pid in pids {
+            guard let titles = menuTitleFrames(pid: pid), let apple = titles.first, let last = titles.last,
+                  apple.minX >= screen.frame.minX, apple.minX < screen.frame.minX + 60 else { continue }
+            return last.maxX
+        }
+        return nil
+    }
+
+    /// Marcos de los títulos de la barra de menús de una app, por accesibilidad.
+    private static func menuTitleFrames(pid: pid_t) -> [CGRect]? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var bar: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &bar) == .success,
+              let bar, CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        // El tiempo de espera va por elemento: sin ponerlo en la barra y en cada menú,
+        // una app colgada dejaba el hilo principal parado ~6 s por consulta.
+        AXUIElementSetMessagingTimeout(bar as! AXUIElement, 0.25)
+        var children: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(bar as! AXUIElement, kAXChildrenAttribute as CFString, &children) == .success,
+              let items = children as? [AXUIElement], !items.isEmpty else { return nil }
+        let frames: [CGRect] = items.compactMap { item in
+            AXUIElementSetMessagingTimeout(item, 0.25)
+            var position: CFTypeRef?
+            var size: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(item, kAXPositionAttribute as CFString, &position) == .success,
+                  AXUIElementCopyAttributeValue(item, kAXSizeAttribute as CFString, &size) == .success,
+                  let position, let size else { return nil }
+            var point = CGPoint.zero
+            var extent = CGSize.zero
+            AXValueGetValue(position as! AXValue, .cgPoint, &point)
+            AXValueGetValue(size as! AXValue, .cgSize, &extent)
+            return CGRect(origin: point, size: extent)
+        }
+        return frames.isEmpty ? nil : frames
+    }
+
+    private func removeFillers() {
+        measureRetries = 0
+        for item in fillers { NSStatusBar.system.removeStatusItem(item) }
+        fillers.removeAll()
     }
 
     /// La marca del límite: una barrita vertical discreta.
@@ -439,4 +742,12 @@ final class MenuBarFeature: BaseFeature {
         autoHideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + autoHideDelay, execute: work)
     }
+}
+
+
+/// Delegado de menú que pausa el seguimiento del ratón del notch mientras el menú está
+/// abierto, como hace `StatusItemController` con el suyo.
+final class NotchTrackingPauser: NSObject, NSMenuDelegate {
+    func menuWillOpen(_ menu: NSMenu) { FeatureManager.shared.notch.setMouseTrackingPaused(true) }
+    func menuDidClose(_ menu: NSMenu) { FeatureManager.shared.notch.setMouseTrackingPaused(false) }
 }

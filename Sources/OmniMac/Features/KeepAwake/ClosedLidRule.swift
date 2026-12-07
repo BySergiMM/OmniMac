@@ -56,6 +56,18 @@ enum ClosedLidRule {
             + " && /usr/sbin/visudo -c -f \(tmp) && mv \(tmp) \(path) && /usr/bin/pmset -a disablesleep 1"
     }
 
+    /// Lo que ejecuta el vigilante de `LidSleepControl` (con `/bin/sh -c`): espera a
+    /// que muera el proceso cuyo PID recibe en `$1` y entonces deja el ajuste como
+    /// estaba. Mira cada 5 s porque `kill -0` es casi gratis y el Mac tarda más que
+    /// eso en notar la tapa.
+    ///
+    /// Usa la orden de apagado tal cual está en `allowedCommands`, con `sudo -n`: no
+    /// necesita nada que la regla no permita ya, y si la regla se quitó, falla sin
+    /// pedir contraseña a nadie.
+    static var watchdogScript: String {
+        "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 5; done; /usr/bin/sudo -n \(allowedCommands[1])"
+    }
+
     // MARK: - Preferencias
 
     static let modeKey = "keepawake.closedLid"

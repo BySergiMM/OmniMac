@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.1 — unreleased
+
+**Fixed**
+- Menu bar: with an external display that has no notch, hidden icons showed up in the middle of the bar and the macOS « sat halfway across, far from the menus. Now the space is measured on each display and extra icons are hidden right next to the app's menus. It also copes with a change of display scaling.
+- Closed lid: if OmniMac quit suddenly with the mode on, the Mac couldn't sleep until you restarted it. Now a small watchdog restores normal sleep as soon as the app is gone.
+- Notch: the timer and pomodoro survive a relaunch, and the file shelf no longer empties when you plug in or remove a display. With a full screen app on another display, the notch no longer hides on the laptop screen.
+- Clipboard: history is saved without slowing the app down, and what you copy from a password manager stays out of history even if you edit it later.
+- App cleaner: it no longer offers to trash files that belong to another installed app with a similar name, and won't trash an app that's running. Matches by name alone come unticked.
+- ⌘Tab: if the key release got lost, the switcher could stay open. Now it closes by itself, and it opens on the display under your mouse.
+- Windows and sound: dragging a window is no longer mistaken for a resize, a layout that left a window where there's no longer a display brings it back to one that's there, and the mixer doesn't list itself as an output.
+- .dmg installer: if an image looks suspicious, it shows it in Finder instead of opening it, and it doesn't hang waiting on a disk that won't answer.
+- Settings and What's New: they fit on small screens (down to 1024×640), and What's New respects Reduce Motion. On macOS 27 the command bar slipped out of the module list on Home, the notes under each section came out large and right aligned, and in the small window the Keep awake buttons got cut off. Not anymore.
+
 ## 0.6.0 — 2026-11-15
 
 **New**

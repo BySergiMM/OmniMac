@@ -168,6 +168,13 @@ final class ClipboardFeature: BaseFeature {
     private let panel = ClipboardPanelController()
     private var previousApp: NSRunningApplication?
     private var saveWork: DispatchWorkItem?
+    /// Hay anclados escritos en disco. Hace falta para guardar también cuando se
+    /// desancla o borra el último: sin anclados ni «Guardar en disco» no se guardaba
+    /// nada, y el último anclado volvía al abrir la app desde `pins.json`.
+    private var pinsOnDisk = false
+    /// Una sola cola y en serie: dos guardados seguidos no pueden escribir a la vez
+    /// ni llegar al disco en otro orden.
+    private static let saveQueue = DispatchQueue(label: "omnimac.clipboard.save", qos: .utility)
     /// La app que estaba delante la última vez que se miró el portapapeles.
     private var frontApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     /// La última app de delante que no era OmniMac: a esa hay que volver para pegar.
@@ -282,8 +289,7 @@ final class ClipboardFeature: BaseFeature {
             Toast.show(L("No hay ningún enlace con rastreo", "No tracked link to clean"), symbol: "link")
             return false
         }
-        pasteboard.clearContents()
-        pasteboard.setString(cleaned, forType: .string)
+        Self.replaceText(in: pasteboard, with: cleaned)
         lastChangeCount = pasteboard.changeCount
         Toast.show(L("Enlace limpio de rastreo", "Tracking removed from the link"), symbol: "link")
         return true
@@ -298,8 +304,7 @@ final class ClipboardFeature: BaseFeature {
     func pastePlain() {
         let pasteboard = NSPasteboard.general
         guard let text = pasteboard.string(forType: .string) else { return }
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        Self.replaceText(in: pasteboard, with: text)
         lastChangeCount = pasteboard.changeCount
         guard Permissions.hasAccessibility else {
             Toast.show(L("Sin formato, listo para pegar", "Formatting removed, ready to paste"),
@@ -307,6 +312,21 @@ final class ClipboardFeature: BaseFeature {
             return
         }
         Self.sendCmdVWhenReady(after: 0.05)
+    }
+
+    /// Cambia lo que hay en el portapapeles por `text`, conservando las marcas de
+    /// «no guardar» que tuviera.
+    ///
+    /// Vaciarlo y escribir solo el texto le quitaba a una contraseña la marca
+    /// `Concealed` que le puso el gestor: cualquier otro historial (o el nuestro, si
+    /// alguien vuelve a copiarla) la guardaba ya como texto normal.
+    private static func replaceText(in pasteboard: NSPasteboard, with text: String) {
+        let markers = ClipboardFilter.privateMarkers(in: (pasteboard.types ?? []).map(\.rawValue))
+            .map(NSPasteboard.PasteboardType.init(rawValue:))
+        pasteboard.declareTypes([.string] + markers, owner: nil)
+        pasteboard.setString(text, forType: .string)
+        // Las marcas solo tienen que estar; su contenido no lo mira nadie.
+        for marker in markers { pasteboard.setData(Data(), forType: marker) }
     }
 
     override func stop() {
@@ -567,16 +587,33 @@ final class ClipboardFeature: BaseFeature {
             .appendingPathComponent("OmniMac/Clipboard", isDirectory: true)
     }
 
+    /// ¿Hay algo que guardar? Con historial en disco, siempre; si no, cuando hay
+    /// anclados o cuando los había (para borrarlos de disco al quitar el último).
+    static func needsSave(persist: Bool, hasPins: Bool, pinsOnDisk: Bool) -> Bool {
+        persist || hasPins || pinsOnDisk
+    }
+
     private func scheduleSave() {
-        guard persist || items.contains(where: \.pinned) else { return }
+        guard Self.needsSave(persist: persist, hasPins: items.contains(where: \.pinned),
+                             pinsOnDisk: pinsOnDisk) else { return }
         saveWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.saveNow() }
         saveWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
     }
 
+    /// Se toma la foto del historial aquí, en el hilo principal, y se codifica y
+    /// escribe en `saveQueue`: pasar a PNG una captura grande paraba la interfaz.
+    /// Los `ClipItem` no cambian una vez creados, así que la copia es segura.
     private func saveNow() {
-        let directory = Self.storeDirectory
+        let snapshot = items
+        let persist = persist
+        pinsOnDisk = snapshot.contains(where: \.pinned)
+        Self.saveQueue.async { Self.write(snapshot, persist: persist) }
+    }
+
+    private static func write(_ items: [ClipItem], persist: Bool) {
+        let directory = storeDirectory
         let imagesDirectory = directory.appendingPathComponent("images", isDirectory: true)
         try? FileManager.default.createDirectory(at: imagesDirectory, withIntermediateDirectories: true)
 
@@ -615,7 +652,8 @@ final class ClipboardFeature: BaseFeature {
         } else if !persist {
             try? FileManager.default.removeItem(at: historyFile)
         }
-        // Imágenes que ya no están en el historial.
+        // Imágenes que ya no están en el historial (ni entre los anclados: la de uno
+        // desanclado o borrado se va aquí).
         if let files = try? FileManager.default.contentsOfDirectory(atPath: imagesDirectory.path) {
             for file in files where !keep.contains(file) {
                 try? FileManager.default.removeItem(at: imagesDirectory.appendingPathComponent(file))
@@ -645,6 +683,7 @@ final class ClipboardFeature: BaseFeature {
             }
         }
         var loaded = read("pins.json", pinned: true)
+        pinsOnDisk = !loaded.isEmpty
         if persist { loaded += read("history.json", pinned: false) }
         guard !loaded.isEmpty else { return }
         items = loaded
@@ -655,7 +694,8 @@ final class ClipboardFeature: BaseFeature {
     private func deleteStore() {
         saveWork?.cancel()
         saveWork = nil
-        try? FileManager.default.removeItem(at: Self.storeDirectory.appendingPathComponent("history.json"))
+        // `saveNow` ya borra history.json con `persist` apagado, y lo hace en la cola:
+        // borrarlo aquí podía adelantarse a un guardado pendiente que lo reescribía.
         saveNow()
     }
 }

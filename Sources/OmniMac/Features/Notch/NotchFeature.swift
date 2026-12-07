@@ -123,6 +123,9 @@ final class NotchFeature: BaseFeature {
     /// de cambio de pantalla (llegan varios seguidos) y reintentar cuando todavía no
     /// hay ninguna pantalla utilizable.
     private var pendingRebuild: DispatchWorkItem?
+    /// Lo que se conserva entre reconstrucciones de la ventana (ver `rebuild`).
+    private var keptShelf: [URL] = []
+    private var keptTab: NotchTab?
 
     init(keepAwake: KeepAwakeFeature, sound: SoundFeature) {
         self.keepAwake = keepAwake
@@ -260,6 +263,13 @@ final class NotchFeature: BaseFeature {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
         }
         activationObserver = nil
+        // Lo mismo que en `rebuild`: si no se guarda aquí, al volver a encender el
+        // módulo se restauraría la bandeja del último cambio de pantalla, con archivos
+        // ya quitados y sin los añadidos después.
+        if let controller {
+            keptShelf = controller.shelf
+            keptTab = controller.tab
+        }
         controller?.close()
         controller = nil
     }
@@ -290,6 +300,13 @@ final class NotchFeature: BaseFeature {
     private func rebuild(attempt: Int = 0) {
         pendingRebuild?.cancel()
         pendingRebuild = nil
+        // La bandeja y la pestaña viven en el modelo de la ventana, que se rehace a
+        // cada cambio de pantallas (enchufar un monitor, cambiar el escalado, abrir la
+        // tapa): sin guardarlas aquí, los archivos de la bandeja desaparecían.
+        if let controller {
+            keptShelf = controller.shelf
+            keptTab = controller.tab
+        }
         controller?.close()
         controller = nil
 
@@ -318,6 +335,8 @@ final class NotchFeature: BaseFeature {
         controller.showSettings = showSettingsButton
         controller.showBattery = showBattery
         controller.chargerPeekEnabled = chargerPeek
+        controller.shelf = keptShelf
+        if let keptTab { controller.tab = keptTab }
         self.controller = controller
     }
 }
@@ -537,6 +556,16 @@ final class NotchWindowController {
     private let panel: NotchPanel
     private var hosting: NSHostingView<NotchView>?
     private let model: NotchModel
+
+    /// La bandeja y la pestaña, para pasarlas a la ventana nueva al reconstruir.
+    var shelf: [URL] {
+        get { model.shelf }
+        set { model.shelf = newValue }
+    }
+    var tab: NotchTab {
+        get { model.tab }
+        set { model.tab = newValue }
+    }
     private let media = MediaBridge()
     private let battery = BatteryMonitor()
     private let calendar = CalendarBridge()
@@ -744,8 +773,18 @@ final class NotchWindowController {
     /// `CGRect.contains` excluye el borde superior, y en el techo de la pantalla el
     /// ratón devuelve exactamente y = maxY: la zona se prolonga hacia arriba para que
     /// "subir del todo" cuente como estar dentro (antes no abría o se cerraba).
+    ///
+    /// Pero con un monitor colocado **encima** del portátil el ratón sí pasa de ese
+    /// techo, y entonces la prolongación abría el notch desde el monitor de arriba.
+    /// Por encima del techo solo cuenta si ahí no hay otra pantalla.
     private static func reaches(_ rect: CGRect, _ point: CGPoint) -> Bool {
-        CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + 60).contains(point)
+        guard CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + 60).contains(point) else {
+            return false
+        }
+        // Lo normal (dentro, o justo en el techo) sale sin mirar las pantallas: esto
+        // corre a cada movimiento del ratón.
+        if point.y <= rect.maxY + 1 { return true }
+        return !NSScreen.screens.contains { $0.frame.contains(point) }
     }
 
     /// Empieza a seguir el ratón para saber cuándo entra en la zona del notch.
@@ -1124,7 +1163,7 @@ final class NotchWindowController {
     /// configurado); si no, se asegura de estar visible y por encima.
     private func refreshVisibility() {
         lastVisibilityCheck = Date()
-        let shouldHide = hideInFullscreen && Self.frontmostIsFullscreen()
+        let shouldHide = hideInFullscreen && Self.frontmostIsFullscreen(on: screenFrame)
         if shouldHide != hiddenForFullscreen {
             hiddenForFullscreen = shouldHide
             if shouldHide {
@@ -1141,7 +1180,10 @@ final class NotchWindowController {
         }
     }
 
-    private static func frontmostIsFullscreen() -> Bool {
+    /// Solo cuenta la pantalla completa **en la pantalla del notch**: un vídeo a
+    /// pantalla completa en el monitor externo escondía el notch del portátil, y una
+    /// app a pantalla completa en el portátil no lo escondía si el foco estaba fuera.
+    private static func frontmostIsFullscreen(on screenFrame: CGRect) -> Bool {
         let myPID = NSRunningApplication.current.processIdentifier
         guard let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier != myPID,
@@ -1150,7 +1192,14 @@ final class NotchWindowController {
         AXUIElementSetMessagingTimeout(axApp, 0.2)
         guard let window = AX.element(axApp, kAXFocusedWindowAttribute as String)
                 ?? AX.element(axApp, kAXMainWindowAttribute as String) else { return false }
-        return AX.bool(window, "AXFullScreen")
+        guard AX.bool(window, "AXFullScreen") else { return false }
+        // La accesibilidad da el marco con el origen arriba a la izquierda de la
+        // pantalla principal; se pasa a coordenadas de AppKit para compararlo.
+        guard let origin = AX.point(window, kAXPositionAttribute as String),
+              let size = AX.size(window, kAXSizeAttribute as String),
+              let mainHeight = NSScreen.screens.first?.frame.height else { return true }
+        let frame = CGRect(x: origin.x, y: mainHeight - origin.y - size.height, width: size.width, height: size.height)
+        return frame.intersects(screenFrame)
     }
 
     // MARK: - Vistazo rápido
