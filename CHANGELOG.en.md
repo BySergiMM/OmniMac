@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.1 — unreleased
+## 0.6.1 — 2026-12-08
 
 **Fixed**
 - Menu bar: with an external display that has no notch, hidden icons showed up in the middle of the bar and the macOS « sat halfway across, far from the menus. Now the space is measured on each display and extra icons are hidden right next to the app's menus. It also copes with a change of display scaling.

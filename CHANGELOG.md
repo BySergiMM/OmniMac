@@ -1,6 +1,6 @@
 # Cambios
 
-## 0.6.1 — sin publicar
+## 0.6.1 — 2026-12-08
 
 **Arreglado**
 - Barra de menús: con un monitor externo sin notch, los iconos escondidos salían en medio de la barra y el « de macOS se quedaba a mitad, lejos de los menús. Ahora el hueco se mide en cada pantalla y los iconos de sobra se esconden junto a los menús de la app. También aguanta un cambio de escalado de la pantalla.
